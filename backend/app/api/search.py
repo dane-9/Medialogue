@@ -445,6 +445,18 @@ async def download_search_result(
             f"{client.name} is not eligible for {result.media_type.value} downloads.",
             status_code=409,
         )
+    if (
+        payload.replace_same_edition
+        and result.selected_at is None
+        and result.target_entity_type == "movie"
+        and result.target_entity_id is not None
+    ):
+        replaced = await _grab_as_upgrade(
+            db, result, client.id, payload.category,
+            torznab_factory=torznab_factory, qbittorrent_client_factory=qbittorrent_client_factory,
+        )
+        if replaced is not None:
+            return replaced
     job = await db.get(Job, result.job_id)
     target = dict((job.summary or {}).get("target") or {}) if job is not None else {}
     unattached_movie = result.target_entity_id is None and result.target_entity_type == "tmdb_movie"
@@ -774,4 +786,56 @@ async def download_search_result(
         season_id=target_season.id if target_season is not None else None,
         category=selected_category,
         save_path=show_save_path,
+    )
+
+
+async def _grab_as_upgrade(
+    db: AsyncSession,
+    result: InteractiveSearchResult,
+    download_client_id: UUID,
+    category: str | None,
+    *,
+    torznab_factory,
+    qbittorrent_client_factory,
+) -> SearchResultDownloadResponse | None:
+    """Send a movie's picked release as an upgrade of its file of the same edition.
+
+    It goes through the Upgrade Media pipeline, so the same checks apply and
+    the old media is removed once the new one is in. None when the movie has no
+    file of that edition: the caller grabs it as usual.
+    """
+
+    from app.services.upgrade_candidates import manual_movie_upgrade
+    from app.services.upgrade_execution import submit_upgrade_candidate
+
+    movie = await db.get(Movie, result.target_entity_id)
+    if movie is None:
+        return None
+    candidate = await manual_movie_upgrade(db, movie, result)
+    if candidate is None:
+        return None
+    replaces = candidate.current_release_name
+    row = await submit_upgrade_candidate(
+        db,
+        candidate.id,
+        download_client_id=download_client_id,
+        category=category,
+        delete_old_media=True,
+        torznab_client_factory=torznab_factory,
+        qbittorrent_client_factory=qbittorrent_client_factory,
+    )
+    await db.commit()
+    assert row.selected_download_client_id is not None and row.submitted_at is not None
+    request_poll(row.selected_download_client_id, after_seconds=1)
+    request_poll(row.selected_download_client_id, after_seconds=8)
+    return SearchResultDownloadResponse(
+        search_result_id=result.id,
+        download_client_id=row.selected_download_client_id,
+        client_name=row.selected_download_client_name or "",
+        status="submitted",
+        selected_at=row.submitted_at,
+        movie_id=movie.id,
+        category=row.selected_category,
+        upgrade_candidate_id=row.id,
+        replaces_release=replaces,
     )

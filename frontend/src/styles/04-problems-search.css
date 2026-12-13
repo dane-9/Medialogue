@@ -206,6 +206,7 @@
 .wizard-box { display: grid; gap: var(--s3); padding: 13px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: #24282f; }
 
 .wizard-box > label,
+.wizard-box > .wizard-field,
 .wizard-destination > label {
   display: grid;
   grid-template-columns: 128px minmax(0, 1fr);
@@ -214,8 +215,11 @@
   min-width: 0;
 }
 .wizard-box > label > .field-label,
+.wizard-box > .wizard-field > .field-label,
 .wizard-destination > label > .field-label { grid-column: 1; margin-bottom: 0; }
 
+.wizard-box > .wizard-field > small strong { color: var(--text); font-weight: 500; word-break: break-all; }
+.wizard-box > .wizard-field > small,
 .wizard-box > label > small,
 .wizard-destination > label > small { grid-column: 2; color: var(--faint); font-size: var(--t-xs); line-height: 1.45; }
 .wizard-destination { display: grid; gap: var(--s3); padding: 13px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: #24282f; }

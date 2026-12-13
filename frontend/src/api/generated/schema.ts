@@ -6813,6 +6813,11 @@ export interface components {
              * @default false
              */
             include_year_in_show_folder: boolean;
+            /**
+             * Replace Same Edition
+             * @default false
+             */
+            replace_same_edition: boolean;
             /** Show Folder Name */
             show_folder_name?: string | null;
             /** Storage Root Id */
@@ -6831,6 +6836,8 @@ export interface components {
             download_client_id: string;
             /** Movie Id */
             movie_id?: string | null;
+            /** Replaces Release */
+            replaces_release?: string | null;
             /** Save Path */
             save_path?: string | null;
             /**
@@ -6852,6 +6859,8 @@ export interface components {
              * @enum {string}
              */
             status: "submitted" | "already_submitted";
+            /** Upgrade Candidate Id */
+            upgrade_candidate_id?: string | null;
         };
         /** SearchResultResponse */
         SearchResultResponse: {

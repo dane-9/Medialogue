@@ -10663,6 +10663,11 @@
             "title": "Include Year In Show Folder",
             "type": "boolean"
           },
+          "replace_same_edition": {
+            "default": false,
+            "title": "Replace Same Edition",
+            "type": "boolean"
+          },
           "show_folder_name": {
             "anyOf": [
               {
@@ -10729,6 +10734,17 @@
             ],
             "title": "Movie Id"
           },
+          "replaces_release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaces Release"
+          },
           "save_path": {
             "anyOf": [
               {
@@ -10781,6 +10797,18 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "upgrade_candidate_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upgrade Candidate Id"
           }
         },
         "required": [

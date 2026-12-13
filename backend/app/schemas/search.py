@@ -130,6 +130,10 @@ class SearchResultDownloadRequest(BaseModel):
     #: library, and the category defaults to the folder's. Ignored for a title
     #: already in the library, which uses the folder its files are in.
     storage_root_id: UUID | None = None
+    #: For a movie in the library: when the release is the same edition as a
+    #: file the movie has, download it as an upgrade of that file, so the old
+    #: media is removed once the new one is in. Another edition is a plain grab.
+    replace_same_edition: bool = False
 
 
 class SearchResultDownloadResponse(BaseModel):
@@ -143,3 +147,6 @@ class SearchResultDownloadResponse(BaseModel):
     season_id: UUID | None = None
     category: str | None = None
     save_path: str | None = None
+    #: Set when the release went out as an upgrade that replaces the current file.
+    upgrade_candidate_id: UUID | None = None
+    replaces_release: str | None = None

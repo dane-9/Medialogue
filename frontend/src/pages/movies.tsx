@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cachedList, rememberList } from '../lib/listCache'
 import { needsAttention, statusTone } from '../lib/status'
-import { InteractiveSearchDialog } from '../components/InteractiveSearchDialog'
+import { MovieDownloadWizard } from '../components/MovieDownloadWizard'
 import { ChangeMatchModal } from '../components/ChangeMatchModal'
 import { editionLabel, qualityMark } from '../lib/qualityMark'
 import { releaseScoreBreakdown } from '../lib/releaseScore'
@@ -557,14 +557,22 @@ export function MovieDetailPage({ id }: { id: string }) {
       <Panel title="Release history">{history.length ? history.map((event, index) => <div className="history-row" key={event.id ?? `${event.type}-${index}`}><span className="history-line" /><div><strong>{event.message}</strong><span>{formatEvidenceDate(event.createdAt)}</span></div><Badge tone={event.type.includes('replaced') ? 'purple' : event.type.includes('duplicate') || event.type.includes('conflict') ? 'red' : 'neutral'}>{event.type.replaceAll('.', ' ')}</Badge></div>) : historyReleases.map((release) => <div className="history-row" key={release.id || release.name}><span className="history-line" /><div><strong>{release.name}</strong><span>{release.state} · first observed {formatEvidenceDate(release.firstSeenAt)}</span></div><Badge tone={releaseStateTone(release.state) as 'green' | 'amber' | 'red' | 'neutral'}>Release</Badge></div>)}{!history.length && !historyReleases.length && <div className="history-empty">No persisted release events yet. New replacement and reappearance events will appear here.</div>}</Panel>
       <TorrentHistoryPanel items={movie.torrentHistory} noun="movie" />
     </div>
-    {searchOpen && <InteractiveSearchDialog
-      searchKey={id}
-      start={() => moviesApi.startMovieSearch(id)}
-      scope="movies"
-      title={`${movie.title}${movie.year ? ` (${movie.year})` : ''}`}
-      folderCategory={movie.folderCategory}
+    {searchOpen && <MovieDownloadWizard
+      movie={{ tmdbId: movie.tmdbId ?? 0, title: movie.title, year: movie.year, poster: movie.poster, overview: movie.overview }}
+      existing={{
+        id,
+        folderCategory: movie.folderCategory,
+        currentReleases: releases.filter((release) => release.state === 'current').map((release) => release.name),
+      }}
+      onBack={() => setSearchOpen(false)}
       onClose={() => setSearchOpen(false)}
-      onStarted={(text) => { setMessage(text); void load() }}
+      onComplete={(_movieId, outcome) => {
+        setSearchOpen(false)
+        setMessage(outcome.replaces
+          ? `Sent ${outcome.release} to ${outcome.clientName}. It replaces ${outcome.replaces} once it is downloaded.`
+          : `Sent ${outcome.release} to ${outcome.clientName}.`)
+        void load()
+      }}
     />}
     {match && <ChangeMatchModal
       movie={{ id: movie.id, title: movie.title, year: movie.year, tmdbId: movie.tmdbId }}

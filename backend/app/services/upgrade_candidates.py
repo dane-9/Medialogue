@@ -448,12 +448,17 @@ async def _movie_targets(
     *,
     replacement: bool = False,
     movie_ids: set[UUID] | None = None,
+    monitored_only: bool = True,
 ) -> tuple[list[UpgradeTarget], int, set[str]]:
-    """``movie_ids`` limits the scan (Replace Media only needs affected titles)."""
+    """``movie_ids`` limits the scan (Replace Media only needs affected titles).
+
+    ``monitored_only`` is off for a release a person picks by hand, which may
+    replace an unmonitored movie's file.
+    """
 
     if movie_ids is not None and not movie_ids:
         return [], 0, set()
-    statement = select(Movie).where(Movie.monitored.is_(True) if not replacement else True)
+    statement = select(Movie).where(Movie.monitored.is_(True) if not replacement and monitored_only else True)
     if movie_ids is not None:
         statement = statement.where(Movie.id.in_(movie_ids))
     movies = (await db.scalars(statement.order_by(Movie.sort_title, Movie.id))).all()
@@ -1454,3 +1459,62 @@ __all__ = [
     "_season_airing_eligible",
     "run_upgrade_search_job",
 ]
+
+
+async def manual_movie_upgrade(db: AsyncSession, movie: Movie, result: Any) -> UpgradeCandidate | None:
+    """Make a release picked in a movie's interactive search an upgrade of its file.
+
+    ``result`` is the picked ``InteractiveSearchResult``. The upgrade replaces
+    the movie's current release of the same edition, exactly as an Upgrade
+    Media action would: the old media is removed once the new one is in. None
+    when the movie has no current release of that edition, so the pick is an
+    ordinary grab that sits beside what is there.
+    """
+
+    from email.utils import format_datetime
+
+    from app.core.errors import AppError
+    from app.services.integration_state import get_configured_indexer
+
+    edition = parse_release(result.title).edition
+    current = (await db.scalars(
+        select(MovieRelease)
+        .where(MovieRelease.movie_id == movie.id, MovieRelease.release_state == ReleaseState.CURRENT)
+        .order_by(MovieRelease.first_seen_at, MovieRelease.id)
+    )).all()
+    release = next((item for item in current if same_edition(item.effective_edition, edition)), None)
+    if release is None:
+        return None
+    targets, _, read_only = await _movie_targets(db, movie_ids={movie.id}, monitored_only=False)
+    target = next((item for item in targets if item.target_key == f"movie-release:{release.id}"), None)
+    if target is None:
+        if read_only:
+            raise AppError("ROOT_READ_ONLY", f"{release.raw_release_name} is in a read-only media folder, so it cannot be replaced. "
+                           "Turn off Replace to download the release beside it.", status_code=409)
+        raise AppError("UPGRADE_TARGET_STALE", f"The quality of {release.raw_release_name} is not known, so it cannot be replaced. "
+                       "Turn off Replace to download the release beside it.", status_code=409)
+    indexer = await get_configured_indexer(db, result.indexer_id) if result.indexer_id else None
+    if indexer is None or not indexer.enabled or not indexer.api_key:
+        raise AppError("INDEXER_UNAVAILABLE", "The indexer configuration for this result no longer exists.", status_code=409)
+    profile, formats = await _evaluation_policy(db, media_type=MediaType.MOVIES, entity_id=movie.id)
+    picked = TorznabSearchResult(
+        guid=result.guid,
+        title=result.title,
+        download_url=result.download_url,
+        size=result.size,
+        seeders=result.seeders,
+        leechers=result.leechers,
+        published=format_datetime(result.published_at) if result.published_at else None,
+        # Picked from this movie's own search: the person vouches for the title.
+        tmdb_id=movie.tmdb_id,
+    )
+    scored = _score_candidate(target=target, profile=profile, formats=formats, indexer=indexer, result=picked, manual=True)
+    if scored is None:
+        reasons = " ".join(_rejection_reasons(target, profile, picked))
+        raise AppError("UPGRADE_RESULT_REJECTED", f"{reasons} It cannot replace {target.reference.release_name}. "
+                       "Turn off Replace to download it beside the current release.", status_code=409)
+    stored = _stored_search_result(target=target, indexer=indexer, result=picked, scored=scored, profile=profile)
+    await _persist_candidate(db, target=target, candidate=scored, search_results=[stored], searched_at=utcnow())
+    row = await db.scalar(select(UpgradeCandidate).where(UpgradeCandidate.target_key == target.target_key))
+    assert row is not None
+    return row
