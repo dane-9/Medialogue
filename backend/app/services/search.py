@@ -25,7 +25,7 @@ from app.models.domain import (
     MediaType,
 )
 from app.parser import parse_release
-from app.parser.language_aggregation import aggregate_languages
+from app.parser.language_aggregation import aggregate_languages, title_declares_languages
 from app.services.builtin_formats import BANNED_RELEASE_GROUPS_FORMAT
 from app.services.custom_formats import CustomFormat as EvaluationFormat, evaluate_custom_formats
 from app.services.events import publish_live_event
@@ -579,7 +579,12 @@ async def _store_results(
             seeders=result.seeders,
             leechers=result.leechers,
             published_at=_published_at(result.published),
-            parse_snapshot={**parsed.to_dict(), "languages": list(languages)},
+            parse_snapshot={
+                **parsed.to_dict(),
+                "languages": list(languages),
+                # Results only show languages the release name states.
+                "languages_in_title": title_declares_languages(result.title, target.title),
+            },
             quality=parsed.quality.canonical,
             edition=parsed.edition,
             release_group=parsed.release_group,

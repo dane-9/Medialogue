@@ -22,6 +22,19 @@ def has_multiple_languages(title: str) -> bool:
     return bool(_MULTI.search(title or ""))
 
 
+def title_declares_languages(release_title: str, media_title: str | None = None) -> bool:
+    """Whether the release name itself says what languages it has: a language
+    tag or a MULTI tag, not counting a language that is only part of the
+    media's own title ("The French Connection")."""
+
+    if has_multiple_languages(release_title):
+        return True
+    named = release_title
+    if media_title:
+        named = _remove_media_title(release_title, media_title)
+    return any(name != UNKNOWN_LANGUAGE for name in parse_release(named).languages) if named else False
+
+
 def _only_unknown(languages: tuple[str, ...]) -> bool:
     return not languages or (len(languages) == 1 and languages[0] == UNKNOWN_LANGUAGE)
 

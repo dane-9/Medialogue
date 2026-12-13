@@ -4,7 +4,7 @@ The release title is the weakest signal in the chain, and the order of
 precedence is the whole point of these tests.
 """
 
-from app.parser.language_aggregation import aggregate_languages, has_multiple_languages
+from app.parser.language_aggregation import aggregate_languages, has_multiple_languages, title_declares_languages
 from app.parser.release_parser import parse_release
 
 
@@ -118,3 +118,11 @@ def test_german_dl_of_a_german_film_reports_an_unidentified_second_track() -> No
         media_title="Movie",
         original_language="de",
     ) == ("German", "Unknown")
+
+
+def test_only_a_language_the_release_name_states_counts_as_declared() -> None:
+    assert title_declares_languages("Amelie.2001.FRENCH.1080p.BluRay.x264-GRP", "Amelie")
+    assert title_declares_languages("Dune.2021.MULTi.2160p.WEB-DL-GRP", "Dune")
+    assert not title_declares_languages("Inception.2010.1080p.BluRay.x264-GRP", "Inception")
+    # The language is only in the movie's own name.
+    assert not title_declares_languages("The.French.Connection.1971.1080p.BluRay-GRP", "The French Connection")
