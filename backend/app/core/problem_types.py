@@ -15,7 +15,7 @@ PROBLEM_PRESENTATIONS: dict[str, tuple[str, str, str]] = {
     "DUPLICATE_PHYSICAL_RELEASE": (
         "Same-edition movie copies",
         "Multiple copies of the same movie edition were found",
-        "These folders belong to the same movie and currently have the same edition. Correct the editions if they are different versions, or remove the copy you do not want.",
+        "This movie has more than one copy of the same edition. Choose the copy to keep, or set their editions if they are different versions.",
     ),
     "DUPLICATE_EPISODE_RELEASE": (
         "Multiple episode files",

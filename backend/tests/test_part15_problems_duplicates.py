@@ -653,3 +653,29 @@ def test_root_scoped_remote_mapping_cannot_translate_outside_selected_root(clien
     )
     assert response.status_code == 422, response.text
     assert response.json()["error"]["code"] == "PATH_MAPPING_OUTSIDE_ROOT"
+
+
+def test_keeping_one_duplicate_copy_deletes_the_other_and_resolves(client: TestClient) -> None:
+    headers = login(client)
+    root_path = Path.cwd() / f"part15-keep-copy-{uuid.uuid4().hex}"
+    root_path.mkdir()
+    try:
+        movie_id, first_id, second_id, problem_id = db_run(lambda db: seed_movie_duplicate(db, root_path))
+        listed = client.get(f"/api/v1/problems/{problem_id}").json()
+        assert listed["available_actions"][0] == "keep_duplicate_copy"
+
+        outsider = client.post(f"/api/v1/problems/{problem_id}/resolve", headers=headers,
+                               json={"action": "keep_duplicate_copy", "payload": {"release_id": str(uuid.uuid4())}})
+        assert outsider.status_code == 422
+
+        kept = client.post(f"/api/v1/problems/{problem_id}/resolve", headers=headers,
+                           json={"action": "keep_duplicate_copy", "payload": {"release_id": str(first_id)}})
+        assert kept.status_code == 200, kept.text
+        assert kept.json()["status"] == "resolved"
+        folders = sorted(path.name for path in root_path.iterdir())
+        assert folders == ["Inception 2010 1080p BluRay REMUX AVC DTS-HD MA 5.1-A"]
+
+        movie = client.get(f"/api/v1/movies/{movie_id}").json()
+        assert [(item["id"], item["state"]) for item in movie["releases"]] == [(str(first_id), "current")]
+    finally:
+        shutil.rmtree(root_path, ignore_errors=True)

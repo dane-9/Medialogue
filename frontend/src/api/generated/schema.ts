@@ -5822,6 +5822,8 @@ export interface components {
             current_custom_format_score: number | null;
             /** Directories */
             directories: components["schemas"]["MediaDirectoryResponse"][];
+            /** Downloaded At */
+            downloaded_at?: string | null;
             /** Edition */
             edition: string | null;
             /**
@@ -5859,6 +5861,8 @@ export interface components {
             selection_snapshot: {
                 [key: string]: unknown;
             } | null;
+            /** Size */
+            size?: number | null;
             state: components["schemas"]["ReleaseState"];
             torrent_status?: components["schemas"]["MediaTorrentStatusResponse"];
         };
@@ -6051,7 +6055,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "restore" | "dismiss" | "recheck" | "confirm_movie_match" | "confirm_show_match" | "choose_replacement_target" | "remove_torrents";
+            action: "restore" | "dismiss" | "recheck" | "confirm_movie_match" | "confirm_show_match" | "choose_replacement_target" | "remove_torrents" | "keep_duplicate_copy";
             /** Payload */
             payload?: {
                 [key: string]: unknown;
@@ -6060,7 +6064,7 @@ export interface components {
         /** ProblemResponse */
         ProblemResponse: {
             /** Available Actions */
-            available_actions?: ("restore" | "dismiss" | "recheck" | "confirm_movie_match" | "confirm_show_match" | "choose_replacement_target" | "remove_torrents")[];
+            available_actions?: ("restore" | "dismiss" | "recheck" | "confirm_movie_match" | "confirm_show_match" | "choose_replacement_target" | "remove_torrents" | "keep_duplicate_copy")[];
             /**
              * Created At
              * Format: date-time

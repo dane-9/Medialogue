@@ -52,6 +52,8 @@ def available_actions(problem: Problem) -> list[str]:
     reason = problem.reason
     if problem.entity_type == "download_client" and reason == "TORRENT_PATH_NOT_FOUND":
         return ["remove_torrents", *closing]
+    if problem.entity_type == "movie" and reason == "DUPLICATE_PHYSICAL_RELEASE":
+        return ["keep_duplicate_copy", *closing]
     if problem.entity_type == "movie" and reason == "AMBIGUOUS_REPLACEMENT_TARGET":
         return ["choose_replacement_target", *closing]
     if problem.entity_type in {"media_directory", "movie"} and reason in MOVIE_MATCH_REASONS:
@@ -158,11 +160,81 @@ async def resolve_explicit_problem_action(
         await _resolution_event(db, problem, "Show identity manually confirmed.")
         return problem
 
+    if action == "keep_duplicate_copy":
+        await _keep_duplicate_copy(db, problem, payload, qbittorrent_client_factory=qbittorrent_client_factory)
+        return problem
+
     if action == "remove_torrents":
         await _remove_missing_torrents(db, problem, payload, qbittorrent_client_factory=qbittorrent_client_factory)
         return problem
 
     raise AppError("PROBLEM_ACTION_NOT_ALLOWED", f"Unsupported resolution action: {action}", status_code=422)
+
+
+async def _keep_duplicate_copy(
+    db: AsyncSession,
+    problem: Problem,
+    payload: dict[str, Any],
+    *,
+    qbittorrent_client_factory: Callable[..., Any] | None,
+) -> None:
+    """Keep one copy of a movie edition and delete the others of that edition.
+
+    The copies go the way a deletion from Downloads does: their torrents leave
+    qBittorrent first, then their folders are deleted, and their releases are
+    forgotten. Anything the deletion would block (a read-only media folder, a
+    folder holding other media) stops it before anything is touched.
+    """
+
+    from app.integrations.qbittorrent import QBittorrentClient
+    from app.models.domain import MovieReleaseTorrent, Torrent, TorrentClientObservation
+    from app.services.download_deletion import FORGET, DeletionPlan, PlannedTitle, _carry_out, _complete_plan
+    from app.services.movie_editions import same_edition
+
+    if problem.reason != "DUPLICATE_PHYSICAL_RELEASE" or problem.entity_type != "movie" or problem.entity_id is None:
+        raise AppError("PROBLEM_ACTION_NOT_ALLOWED", "Only duplicate movie copies can be chosen between.", status_code=409)
+    listed = {str(item) for item in (problem.details or {}).get("release_ids") or []}
+    keep_id = str(payload.get("release_id") or "")
+    if keep_id not in listed:
+        raise AppError("RELEASE_NOT_A_CANDIDATE", "Choose one of the copies listed on this Problem.", status_code=422)
+    movie = await db.get(Movie, problem.entity_id)
+    if movie is None:
+        raise AppError("NOT_FOUND", "The movie is no longer in the library.", status_code=404)
+    releases = (await db.scalars(
+        select(MovieRelease).options(selectinload(MovieRelease.directories))
+        .where(MovieRelease.movie_id == movie.id, MovieRelease.id.in_([UUID(value) for value in listed]))
+    )).all()
+    keep = next((release for release in releases if str(release.id) == keep_id), None)
+    if keep is None:
+        raise AppError("RELEASE_NOT_A_CANDIDATE", "That copy is no longer part of this movie.", status_code=409)
+    drop = [
+        release for release in releases
+        if release.id != keep.id
+        and release.release_state in {ReleaseState.CURRENT, ReleaseState.DUPLICATE}
+        and same_edition(release.effective_edition, keep.effective_edition)
+    ]
+    if not drop:
+        raise AppError("NOTHING_TO_REMOVE", "No other copy of this edition is left. Recheck the Problem.", status_code=409)
+    plan = DeletionPlan(titles=[PlannedTitle("movie", movie.id, movie.title, movie.year)])
+    plan.movie_release_ids = {release.id for release in drop}
+    folders = [directory.resolved_path for release in drop for directory in release.directories if directory.exists]
+    chosen = set((await db.scalars(
+        select(TorrentClientObservation.id)
+        .join(MovieReleaseTorrent, MovieReleaseTorrent.torrent_id == TorrentClientObservation.torrent_id)
+        .where(MovieReleaseTorrent.movie_release_id.in_(plan.movie_release_ids), TorrentClientObservation.is_present.is_(True))
+    )).all())
+    plan = await _complete_plan(db, plan, folders, chosen)
+    if plan.blocked:
+        raise AppError("DELETE_BLOCKED", " ".join(plan.blocked), status_code=409)
+    # The kept copy is the movie's file now, so forgetting the others leaves
+    # the movie in place rather than removing it with them.
+    keep.release_state = ReleaseState.CURRENT
+    await db.flush()
+    await _carry_out(db, plan, library=FORGET, client_factory=qbittorrent_client_factory or QBittorrentClient,
+                     reason="Duplicate copy removed")
+    await refresh_movie_duplicate_problem(db, movie.id)
+    await db.refresh(problem)
+    await _resolution_event(db, problem, f"Kept {keep.raw_release_name}; removed {len(drop)} other cop{'ies' if len(drop) != 1 else 'y'}.")
 
 
 async def _remove_missing_torrents(

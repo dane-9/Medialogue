@@ -30,7 +30,7 @@ type IdentityState = 'matched' | 'manual' | 'unmatched'
 export type ReleaseState = 'current' | 'missing' | 'replaced' | 'removed' | 'conflict' | 'duplicate'
 type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
 type ProblemStatus = 'open' | 'resolved' | 'dismissed'
-export type ProblemAction = 'restore' | 'dismiss' | 'recheck' | 'confirm_movie_match' | 'confirm_show_match' | 'choose_replacement_target' | 'remove_torrents'
+export type ProblemAction = 'restore' | 'dismiss' | 'recheck' | 'confirm_movie_match' | 'confirm_show_match' | 'choose_replacement_target' | 'remove_torrents' | 'keep_duplicate_copy'
 type SearchTargetEntityType = 'tmdb_movie' | 'tmdb_show_season' | 'movie' | 'episode' | 'season'
 type SearchIndexerState = 'queued' | 'completed' | 'failed'
 type TorrentArchiveState = 'not_archived' | 'archived' | 'failed' | 'pruned'
@@ -134,6 +134,9 @@ export interface MovieRelease {
   /** What the parser read out of the release name: HDR, audio, codec, flags. */
   parser?: Record<string, unknown>
   torrentStatus: MediaTorrentStatus
+  /** When qBittorrent finished downloading it. */
+  downloadedAt?: string
+  size?: number
 }
 
 type MovieEditionMode = 'automatic' | 'standard' | 'named'

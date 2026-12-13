@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 import logging
 
 from functools import partial
@@ -514,11 +516,12 @@ async def get_movie(
         "root_offline": bool(root and root.last_health == "unavailable"),
         "root_affected_count": root_affected_count,
     }
+    release_downloads = await _release_downloads(db, [item.id for item in movie.releases])
     return MovieDetailResponse(
         **summary,
         overview=movie.overview,
         releases=[
-            _release(item, release_statuses.get(item.id, MediaTorrentStatusResponse()))
+            _release(item, release_statuses.get(item.id, MediaTorrentStatusResponse()), release_downloads.get(item.id))
             for item in sorted(movie.releases, key=lambda item: item.first_seen_at, reverse=True)
         ],
         torrent_history=torrent_history,
@@ -710,9 +713,31 @@ def _media_filename(directory: MediaDirectory) -> str | None:
     return chosen.filename if chosen else None
 
 
+async def _release_downloads(db: AsyncSession, release_ids: list[UUID]) -> dict[UUID, tuple[datetime | None, int | None]]:
+    """Each release's latest finished torrent: when it finished, and its size."""
+
+    found: dict[UUID, tuple[datetime | None, int | None]] = {}
+    if not release_ids:
+        return found
+    rows = (await db.execute(
+        select(MovieReleaseTorrent.movie_release_id, Torrent.completed_at, Torrent.total_size)
+        .join(Torrent, Torrent.id == MovieReleaseTorrent.torrent_id)
+        .where(
+            MovieReleaseTorrent.movie_release_id.in_(release_ids),
+            MovieReleaseTorrent.association_type != AssociationType.INCOMING,
+        )
+    )).all()
+    for release_id, completed_at, size in rows:
+        current = found.get(release_id)
+        if current is None or (completed_at is not None and (current[0] is None or completed_at > current[0])):
+            found[release_id] = (completed_at, size if size is not None else (current[1] if current else None))
+    return found
+
+
 def _release(
     release: MovieRelease,
     torrent_status: MediaTorrentStatusResponse | None = None,
+    download: tuple[datetime | None, int | None] | None = None,
 ) -> MovieReleaseResponse:
     confidence = release.parse_snapshot.get("identity_confidence")
     return MovieReleaseResponse(
@@ -744,4 +769,6 @@ def _release(
         ],
         parse_snapshot=release.parse_snapshot,
         torrent_status=torrent_status or MediaTorrentStatusResponse(),
+        downloaded_at=download[0] if download else None,
+        size=download[1] if download else None,
     )

@@ -7611,6 +7611,18 @@
             "title": "Directories",
             "type": "array"
           },
+          "downloaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloaded At"
+          },
           "edition": {
             "anyOf": [
               {
@@ -7712,6 +7724,17 @@
               }
             ],
             "title": "Selection Snapshot"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
           },
           "state": {
             "$ref": "#/components/schemas/ReleaseState"
@@ -8317,7 +8340,8 @@
               "confirm_movie_match",
               "confirm_show_match",
               "choose_replacement_target",
-              "remove_torrents"
+              "remove_torrents",
+              "keep_duplicate_copy"
             ],
             "title": "Action",
             "type": "string"
@@ -8345,7 +8369,8 @@
                 "confirm_movie_match",
                 "confirm_show_match",
                 "choose_replacement_target",
-                "remove_torrents"
+                "remove_torrents",
+                "keep_duplicate_copy"
               ],
               "type": "string"
             },

@@ -55,6 +55,9 @@ class MovieReleaseResponse(BaseModel):
     directories: list[MediaDirectoryResponse]
     parse_snapshot: dict[str, Any]
     torrent_status: MediaTorrentStatusResponse = Field(default_factory=MediaTorrentStatusResponse)
+    #: When qBittorrent finished downloading it, from its latest torrent.
+    downloaded_at: datetime | None = None
+    size: int | None = None
 
 
 class MovieIncomingDownloadResponse(BaseModel):

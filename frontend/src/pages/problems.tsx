@@ -12,6 +12,8 @@ import { problemsApi } from '../api/modules/problems'
 import { showsApi } from '../api/modules/shows'
 import { systemApi } from '../api/modules/system'
 import { updateUrlParams, useUrlNumber, useUrlState } from '../lib/urlState'
+import { formatAge } from '../lib/age'
+import { formatBytes } from '../components/ReleaseResults'
 import type { Movie, MovieRelease, Problem } from '../types'
 import { CUSTOM_EDITION, EditionDraft, Page, PosterImage, THEATRICAL_EDITION, TMDBCandidate, editionChoices, editionUpdate, tmdbPosterUrl } from './shared'
 import { useLiveRefresh } from '../lib/liveRefresh'
@@ -353,12 +355,22 @@ function initialEditionDraft(release: MovieRelease, options: string[]): EditionD
   return { selection: CUSTOM_EDITION, custom: edition }
 }
 
-function MovieEditionResolver({ problem, movie, options, loading, onSaved }: { problem: Problem; movie: Movie; options: string[]; loading: boolean; onSaved: (resolved: boolean) => Promise<void> }) {
+/** Pick the copy to keep; the others of its edition are deleted. Editions can be
+ *  set instead, when the copies turn out to be different versions. */
+function DuplicateCopiesResolver({ problem, movie, options, loading, onSaved, onKeep }: {
+  problem: Problem
+  movie: Movie
+  options: string[]
+  loading: boolean
+  onSaved: (resolved: boolean) => Promise<void>
+  onKeep: (keep: MovieRelease, others: MovieRelease[]) => void
+}) {
   const releases = duplicateMovieReleases(problem, movie)
   const initial = Object.fromEntries(releases.map((release) => [release.id, initialEditionDraft(release, options)]))
   const [drafts, setDrafts] = useState<Record<string, EditionDraft>>(initial)
   const [savingId, setSavingId] = useState('')
   const [error, setError] = useState('')
+  const [keepId, setKeepId] = useState('')
   const persist = async (releaseId: string, draft: EditionDraft) => {
     const update = editionUpdate(releaseId, draft)
     if (!update.edition?.trim()) return
@@ -374,33 +386,62 @@ function MovieEditionResolver({ problem, movie, options, loading, onSaved }: { p
     }
     finally { setSavingId('') }
   }
+  const scores = releases.map((release) => release.currentCustomFormatScore)
+  const keep = releases.find((release) => release.id === keepId)
 
-  return <section className="movie-edition-resolver">
-    <div className="problems-resolver-head"><div><div className="eyebrow">MOVIE EDITIONS</div><p>Choose the edition for each copy. Changes are saved immediately; files and folders stay untouched.</p></div></div>
-    <div className="movie-edition-list">{releases.map((release, index) => {
+  return <section className="duplicate-copies">
+    <div className="duplicate-copies-list" role="radiogroup" aria-label="Copy to keep">{releases.map((release, index) => {
       const draft = drafts[release.id] ?? initialEditionDraft(release, options)
-      const directory = release.directories.find((item) => item.exists) ?? release.directories[0]
       const original = initialEditionDraft(release, options)
-      return <div className="movie-edition-copy" key={release.id}>
-        <div className="movie-edition-copy-head"><div><span>Copy {index + 1}</span><strong>{release.name}</strong><small>{directory?.path ?? 'Path unavailable'}</small></div><div className="movie-edition-technical">{[release.quality, release.releaseGroup].filter(Boolean).join(' · ') || 'No quality details'}</div></div>
-        <label><span>Edition</span><Dropdown
-          ariaLabel={`Edition for copy ${index + 1}`}
-          value={draft.selection}
-          disabled={loading || savingId === release.id}
-          options={[...editionChoices(options).map((edition) => ({ value: edition, label: edition })), { value: CUSTOM_EDITION, label: 'Other…' }]}
-          onChange={(value) => {
-            const next = { ...draft, selection: value }
-            setDrafts((current) => ({ ...current, [release.id]: next }))
-            if (next.selection !== CUSTOM_EDITION) void persist(release.id, next)
-          }}
-        /></label>
-        {draft.selection === CUSTOM_EDITION && <label><span>Custom edition</span><Input value={draft.custom} maxLength={128} disabled={loading || savingId === release.id} onChange={(event) => setDrafts((current) => ({ ...current, [release.id]: { ...draft, custom: event.target.value } }))} onBlur={() => {
-          if (draft.custom.trim() && JSON.stringify(editionUpdate(release.id, draft)) !== JSON.stringify(editionUpdate(release.id, original))) void persist(release.id, draft)
-        }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} placeholder="Edition name" /></label>}
-        <small className="movie-edition-detected">Detected from folder: {release.parsedEdition ?? 'Theatrical Cut (default)'}{release.editionOverrideActive ? ' · manually overridden' : ''}{savingId === release.id ? ' · Saving…' : ''}</small>
+      const directory = release.directories.find((item) => item.exists) ?? release.directories[0]
+      const score = release.currentCustomFormatScore
+      const others = scores.filter((_, position) => position !== index).filter((value): value is number => value != null)
+      const diff = score != null && others.length ? score - Math.max(...others) : undefined
+      const selected = keepId === release.id
+      return <div className={`duplicate-copy ${selected ? 'selected' : ''}`} key={release.id}>
+        <button type="button" className="duplicate-copy-pick" role="radio" aria-checked={selected} disabled={loading} onClick={() => setKeepId(release.id)}>
+          <span className="duplicate-copy-radio" aria-hidden="true" />
+          <span className="duplicate-copy-main">
+            <strong>{release.name}</strong>
+            <span className="duplicate-copy-meta">{[
+              release.quality,
+              release.releaseGroup,
+              release.size ? formatBytes(release.size) : undefined,
+              release.downloadedAt ? `Downloaded ${formatAge(release.downloadedAt)}` : 'Download date unknown',
+            ].filter(Boolean).join(' · ')}</span>
+            {directory?.path && <code>{directory.path}</code>}
+          </span>
+          <span className="duplicate-copy-score">
+            <span>CF score</span>
+            <strong>{score ?? '–'}</strong>
+            {diff != null && <em className={diff > 0 ? 'better' : diff < 0 ? 'worse' : ''}>{diff > 0 ? `+${diff}` : diff < 0 ? `−${Math.abs(diff)}` : 'Same'}</em>}
+          </span>
+        </button>
+        <div className="duplicate-copy-edition">
+          <span>Edition</span>
+          <Dropdown
+            ariaLabel={`Edition for ${release.name}`}
+            value={draft.selection}
+            disabled={loading || savingId === release.id}
+            options={[...editionChoices(options).map((edition) => ({ value: edition, label: edition })), { value: CUSTOM_EDITION, label: 'Other…' }]}
+            onChange={(value) => {
+              const next = { ...draft, selection: value }
+              setDrafts((current) => ({ ...current, [release.id]: next }))
+              if (next.selection !== CUSTOM_EDITION) void persist(release.id, next)
+            }}
+          />
+          {draft.selection === CUSTOM_EDITION && <Input value={draft.custom} maxLength={128} disabled={loading || savingId === release.id} onChange={(event) => setDrafts((current) => ({ ...current, [release.id]: { ...draft, custom: event.target.value } }))} onBlur={() => {
+            if (draft.custom.trim() && JSON.stringify(editionUpdate(release.id, draft)) !== JSON.stringify(editionUpdate(release.id, original))) void persist(release.id, draft)
+          }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} placeholder="Edition name" />}
+          {savingId === release.id && <small>Saving…</small>}
+        </div>
       </div>
     })}</div>
     {error && <div className="field-error">{error}</div>}
+    <div className="duplicate-copies-foot">
+      <p>Keeping a copy removes the others from qBittorrent and deletes their folders. Different versions? Set their editions instead and nothing is deleted.</p>
+      <Button variant="danger" disabled={loading || !keep} onClick={() => keep && onKeep(keep, releases.filter((release) => release.id !== keep.id))}>{keep ? `Keep this copy, delete ${releases.length > 2 ? 'the others' : 'the other'}` : 'Choose the copy to keep'}</Button>
+    </div>
   </section>
 }
 
@@ -622,6 +663,25 @@ export function ProblemsPage() {
     finally { setLoading(false) }
   }
 
+  const keepDuplicateCopy = async (keep: MovieRelease, others: MovieRelease[]) => {
+    if (!current) return
+    const folders = others.map((release) => (release.directories.find((item) => item.exists) ?? release.directories[0])?.path ?? release.name)
+    if (!await confirm({
+      title: `Keep ${keep.name}?`,
+      body: <>Deleted from disk, with their torrents removed from qBittorrent:<ul>{folders.map((folder) => <li key={folder}><code>{folder}</code></li>)}</ul></>,
+      confirmLabel: others.length === 1 ? 'Delete the other copy' : `Delete ${others.length} copies`,
+      tone: 'danger',
+    })) return
+    setLoading(true); setMessage('')
+    try {
+      const updated = await problemsApi.resolveProblem(current.id, 'keep_duplicate_copy', { release_id: keep.id })
+      if (updated.status === 'open') { await load(page, true); if (current.entityId) setDuplicateMovie(await moviesApi.movie(current.entityId)) }
+      else removeSolvedProblem(current)
+      setMessage(`Kept ${keep.name} and deleted ${others.length === 1 ? 'the other copy' : `${others.length} other copies`}.`)
+    } catch (reason) { setMessage(reason instanceof Error ? reason.message : 'Could not delete the other copy.') }
+    finally { setLoading(false) }
+  }
+
   const editionsSaved = async (resolved: boolean) => {
     if (!current) return
     if (resolved) removeSolvedProblem(current)
@@ -688,10 +748,10 @@ export function ProblemsPage() {
 </div></header><div className="problems-detail-body">{/* Its description is word for word the resolution guidance shown below. */}
         {current.code !== 'DUPLICATE_EPISODE_RELEASE' && <div className="problems-lead"><p>{current.detail}</p></div>}
         {current.code === 'PLEX_IDENTITY_MISMATCH' && <PlexIdentityComparison problem={current} />}
-        {isMissingDownloads(current)
+        {current.code === 'DUPLICATE_PHYSICAL_RELEASE' && duplicateMovie ? null : isMissingDownloads(current)
           ? <MissingDownloads problem={current} actionable={queueStatus === 'open'} loading={loading} onRemove={(torrents) => void removeMissingDownloads(torrents)} onRecheck={() => void recheckCurrent()} />
           : <ProblemKeyDetails problem={current} duplicateMovie={duplicateMovie} />}
-        {queueStatus === 'open' && current.code === 'DUPLICATE_PHYSICAL_RELEASE' && duplicateMovie && <MovieEditionResolver key={`${current.id}-${duplicateMovie.releasesDetail?.map((release) => `${release.id}:${release.editionOverrideActive}:${release.edition ?? ''}`).join('|')}`} problem={current} movie={duplicateMovie} options={editionOptions} loading={loading} onSaved={editionsSaved} />}
+        {queueStatus === 'open' && current.code === 'DUPLICATE_PHYSICAL_RELEASE' && duplicateMovie && <DuplicateCopiesResolver key={`${current.id}-${duplicateMovie.releasesDetail?.map((release) => `${release.id}:${release.editionOverrideActive}:${release.edition ?? ''}`).join('|')}`} problem={current} movie={duplicateMovie} options={editionOptions} loading={loading} onSaved={editionsSaved} onKeep={(keep, others) => void keepDuplicateCopy(keep, others)} />}
         {queueStatus === 'open' && current.workflow === 'manual' && current.code !== 'DUPLICATE_PHYSICAL_RELEASE' && <div className="problems-resolution"><p>Delete the unwanted copy from your drive, then recheck. Medialogue will not delete media or choose a preferred copy for you.</p><Button variant="primary" icon="refresh" onClick={() => void recheckCurrent()} disabled={loading}>Recheck</Button></div>}
         {queueStatus === 'open' && current.workflow === 'config' && !isMissingDownloads(current) && <div className="problems-resolution"><p>Correct the relevant media-folder or path-mapping configuration, then recheck this Problem.</p><Button variant="primary" icon="folder" onClick={() => navigate('/settings?tab=Media%20Folders')}>Open Media Folders</Button><Button variant="ghost" icon="refresh" onClick={() => void recheckCurrent()} disabled={loading}>Recheck</Button></div>}
         {queueStatus === 'open' && current.code === 'PLEX_IDENTITY_MISMATCH' && !editingPlexIdentity && <div className="problems-resolution"><p>Which system needs correcting?</p><Button variant="primary" icon="external" onClick={openPlex}>Medialogue is correct, open Plex</Button>{current.availableActions?.some((action) => action === 'confirm_movie_match' || action === 'confirm_show_match') && <Button variant="ghost" onClick={beginPlexIdentityChange}>Medialogue is wrong, change identity</Button>}<Button variant="ghost" icon="refresh" onClick={() => void recheckCurrent()} disabled={loading}>Recheck</Button></div>}

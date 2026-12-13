@@ -44,6 +44,8 @@ function mapRelease(value: MovieReleaseDto): MovieRelease {
     selectionSnapshot: value.selection_snapshot ?? undefined,
     parser: value.parse_snapshot,
     torrentStatus: mapTorrentStatus(value.torrent_status),
+    downloadedAt: value.downloaded_at ?? undefined,
+    size: value.size ?? undefined,
   }
 }
 
