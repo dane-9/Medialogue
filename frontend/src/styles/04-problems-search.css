@@ -287,7 +287,7 @@
 /* Which indexers a search is still waiting on: one chip each, settling to a
    result count, a failure or "not searched" as they answer. */
 .search-indexers { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); }
-.wizard-search > .search-indexers { margin: 10px 14px 0; }
+.wizard-search > .search-indexers { margin: 0; padding: 12px 14px; }
 .search-indexers-summary { margin-right: var(--s1); color: var(--muted); font: 600 var(--t-micro) var(--mono); text-transform: uppercase; }
 .search-indexer { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 var(--s2); border: 1px solid var(--line-strong); border-radius: var(--r-sm); color: var(--muted); background: var(--surface); font-size: var(--t-sm); white-space: nowrap; }
 .search-indexer svg { flex: none; }

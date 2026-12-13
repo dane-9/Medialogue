@@ -10,15 +10,22 @@ const FINISHED = ['completed', 'failed', 'cancelled', 'interrupted']
  * still grow; the chips show which indexers have answered, with how many
  * results, and which failed and why.
  */
-export function SearchIndexerStatus({ job }: { job: InteractiveSearchJob | null | undefined }) {
-  if (!job?.indexers.length) return null
-  const finished = FINISHED.includes(job.status)
-  const waiting = job.indexers.filter((indexer) => indexer.status === 'queued').length
+export function SearchIndexerStatus({ job, onRefresh, refreshing }: {
+  job: InteractiveSearchJob | null | undefined
+  /** Searches every indexer again; the button leads the row. */
+  onRefresh?: () => void
+  refreshing?: boolean
+}) {
+  if (!job?.indexers.length && !onRefresh) return null
+  const finished = job ? FINISHED.includes(job.status) : false
   return <div className="search-indexers" role="status" aria-live="polite">
-    <span className="search-indexers-summary">{finished
-      ? `Searched ${job.indexers.length - waiting} of ${job.indexers.length} indexer${job.indexers.length === 1 ? '' : 's'}`
-      : `Waiting on ${waiting} of ${job.indexers.length} indexer${job.indexers.length === 1 ? '' : 's'}`}</span>
-    {job.indexers.map((indexer) => {
+    {onRefresh && <Tooltip asChild content="Search the indexers again">
+      <button type="button" className="release-refresh" onClick={onRefresh} disabled={refreshing} aria-label="Search the indexers again">
+        <Icon name="refresh" size={15} />
+      </button>
+    </Tooltip>}
+    <span className="search-indexers-summary">Indexers</span>
+    {(job?.indexers ?? []).map((indexer) => {
       const state = indexer.status === 'queued' ? (finished ? 'skipped' : 'searching') : indexer.status
       const elapsed = indexer.elapsedMs == null ? '' : ` in ${(indexer.elapsedMs / 1000).toFixed(1)} s`
       const detail = state === 'searching' ? 'Still searching'

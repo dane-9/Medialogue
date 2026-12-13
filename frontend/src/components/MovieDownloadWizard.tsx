@@ -262,14 +262,12 @@ export function MovieDownloadWizard({ movie, existing, onBack, onClose, onComple
         </section>}
       </div> : <div className="wizard-search">
         {error && <div className="settings-note error-note"><Icon name="alert" size={15} /><span>{error}</span></div>}
-        <SearchIndexerStatus job={job} />
+        <SearchIndexerStatus job={job} onRefresh={() => void search(true)} refreshing={starting} />
         <ReleaseResults
           results={job?.results ?? []}
           selectedId={selectedResultId}
           onSelect={setSelectedResultId}
           label="Torrent search results"
-          onRefresh={() => void search(true)}
-          refreshing={starting}
           empty={job && ['completed', 'failed'].includes(job.status) ? 'No releases were returned.' : 'Searching configured indexers…'}
         />
       </div>}

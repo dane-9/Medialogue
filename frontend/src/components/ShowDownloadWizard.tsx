@@ -428,7 +428,11 @@ export function ShowDownloadWizard({ show, onBack, onClose, onComplete }: {
         {error && <div className="settings-note error-note"><Icon name="alert" size={15} /><span>{error}</span></div>}
         {activeSeason ? <>
           {activeState?.submissionError && <div className="settings-note error-note"><Icon name="alert" size={15} /><span>{activeState.submissionError}</span></div>}
-          <SearchIndexerStatus job={activeState?.job} />
+          <SearchIndexerStatus
+            job={activeState?.job}
+            onRefresh={activeState?.submitted ? undefined : () => void startSeasonSearch(activeSeason, true)}
+            refreshing={Boolean(activeState?.starting)}
+          />
           <ReleaseResults
             results={activeState?.job?.results ?? []}
             selectedId={activeState?.selectedResultId ?? ''}
@@ -436,8 +440,6 @@ export function ShowDownloadWizard({ show, onBack, onClose, onComplete }: {
             disabled={Boolean(activeState?.submitted)}
             label={`${seasonLabel(activeSeason)} season-pack results`}
             tag="Season pack"
-            onRefresh={activeState?.submitted ? undefined : () => void startSeasonSearch(activeSeason, true)}
-            refreshing={Boolean(activeState?.starting)}
             empty={activeState?.starting || (activeState?.job && !['completed', 'failed'].includes(activeState.job.status))
               ? `Searching for ${seasonLabel(activeSeason)} season packs…`
               : activeState?.job
