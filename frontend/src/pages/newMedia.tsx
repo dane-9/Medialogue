@@ -10,7 +10,8 @@ import { discoveryApi } from '../api/modules/discovery'
 import { systemApi } from '../api/modules/system'
 import { moviesApi } from '../api/modules/movies'
 import { settingsApi } from '../api/modules/settings'
-import type { Job, MediaDiscovery, QualityProfile } from '../types'
+import { storageApi } from '../api/modules/storage'
+import type { Job, MediaDiscovery, QualityProfile, StorageRoot } from '../types'
 import { useFreshLoad } from '../lib/freshness'
 import { CUSTOM_EDITION, EditionDraft, MIXED_PROFILE, Page, THEATRICAL_EDITION, TMDBCandidate, defaultProfileLabel, editionChoices, editionUpdate, libraryListEvents, tmdbPosterUrl, useLiveLibraryRefresh } from './shared'
 import { HeadCheck } from '../components/SelectionBar'
@@ -26,6 +27,70 @@ function newMediaFolderName(path: string) {
 
 function capitalise(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1)
+}
+
+const FINISHED = ['completed', 'failed', 'cancelled', 'interrupted']
+
+/** Rescan media folders from New Media, so new or changed folders show up
+ *  here without a trip to Settings. */
+function useRescan(onFinished: () => Promise<void>) {
+  const [roots, setRoots] = useState<StorageRoot[]>([])
+  const [jobs, setJobs] = useState<Map<string, string>>(new Map())
+  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
+  const scannable = useMemo(() => roots.filter((root) => root.enabled && root.library_id), [roots])
+
+  useEffect(() => { void storageApi.storageRoots().then(setRoots).catch(() => undefined) }, [])
+
+  useEffect(() => {
+    if (!jobs.size) return
+    let alive = true
+    const timer = window.setInterval(() => void (async () => {
+      const finished: Job[] = []
+      for (const id of jobs.keys()) {
+        try {
+          const job = await systemApi.job(id)
+          if (FINISHED.includes(job.state)) finished.push(job)
+        } catch { /* the next tick retries */ }
+      }
+      if (!alive || !finished.length) return
+      const names = finished.map((job) => jobs.get(job.id)!)
+      setJobs((current) => {
+        const next = new Map(current)
+        finished.forEach((job) => next.delete(job.id))
+        return next
+      })
+      await onFinished()
+      const failed = finished.filter((job) => job.state !== 'completed')
+      const review = finished.reduce((sum, job) => sum + Number(job.summary?.review ?? 0), 0)
+      setMessage(failed.length
+        ? { tone: 'error', text: `Rescan of ${failed.map((job) => jobs.get(job.id)).join(', ')} stopped: ${failed[0].error || 'it did not finish.'}` }
+        : { tone: 'ok', text: `Rescanned ${names.join(', ')}. ${review ? `${review} ${review === 1 ? 'folder needs' : 'folders need'} confirming.` : 'Nothing new to confirm.'}` })
+    })(), 1500)
+    return () => { alive = false; window.clearInterval(timer) }
+  }, [jobs])
+
+  const rescan = async (chosen: StorageRoot[]) => {
+    setMessage(null)
+    const started = new Map(jobs)
+    const errors: string[] = []
+    for (const root of chosen) {
+      try { started.set((await storageApi.startScan(root.id)).job_id, root.name) }
+      catch (reason) { errors.push(`${root.name}: ${reason instanceof Error ? reason.message : 'could not start.'}`) }
+    }
+    setJobs(started)
+    if (errors.length) setMessage({ tone: 'error', text: `Could not rescan ${errors.join(' ')}` })
+  }
+
+  const scanningNames = new Set(jobs.values())
+  return {
+    scannable,
+    scanning: jobs.size > 0,
+    isScanning: (name: string) => scanningNames.has(name),
+    rescanAll: () => rescan(scannable),
+    rescanRoot: (name: string) => rescan(scannable.filter((root) => root.name === name)),
+    canRescan: (name: string) => scannable.some((root) => root.name === name),
+    message,
+  }
 }
 
 export function NewMediaPage() {
@@ -66,6 +131,13 @@ export function NewMediaPage() {
     void settingsApi.qualityProfiles().then(setProfiles).catch(() => undefined)
   }, [])
   useLiveLibraryRefresh(() => load(true), undefined, false, [...libraryListEvents, 'results.new_media'])
+  const rescan = useRescan(() => load(true))
+  const rescanButton = <Button variant="secondary" icon="refresh" disabled={rescan.scanning || !rescan.scannable.length} onClick={() => void rescan.rescanAll()}>
+    {rescan.scanning ? 'Rescanning…' : 'Rescan media folders'}
+  </Button>
+  const rescanNote = rescan.message && <div className={`settings-note ${rescan.message.tone === 'error' ? 'error-note' : 'note-ok'}`}>
+    <Icon name={rescan.message.tone === 'error' ? 'alert' : 'check'} size={16} /><span>{rescan.message.text}</span>
+  </div>
 
   // Confirmed-missing directories are not actionable New Media work. The API
   // excludes them too; this guard also prevents an already-loaded stale row
@@ -230,18 +302,22 @@ export function NewMediaPage() {
   </Page>
 
   if (!actionableItems.length) return <Page title="New Media" subtitle="Confirm media found during scans before adding it to your library.">
-    <EmptyState icon="new-media" title="No new media" detail="Media awaiting approval will appear here after a scan." />
+    {rescanNote}
+    <EmptyState icon="new-media" title="No new media" detail="Media awaiting approval will appear here after a scan." action={rescanButton} />
   </Page>
 
   return <Page title="New Media" subtitle="Confirm media found during scans before adding it to your library.">
     {error && <div className="settings-note error-note"><Icon name="alert" size={16} /><span>{error}</span></div>}
     {message && !error && <div className="settings-note note-ok"><Icon name="check" size={16} /><span>{message}</span></div>}
+    {rescanNote}
 
-    <div className="new-media-roots-label">Media folders</div>
+    <div className="new-media-roots-head">
+      <div className="new-media-roots-label">Media folders</div>
+      {rescanButton}
+    </div>
     <div className="new-media-roots">
-      {roots.map((entry) => <button
+      {roots.map((entry) => <div key={entry.name} className="new-media-root-wrap"><button
         type="button"
-        key={entry.name}
         className={`new-media-root ${entry.name === rootName ? 'active' : ''}`}
         onClick={() => { setRootName(entry.name) }}
       >
@@ -251,8 +327,12 @@ export function NewMediaPage() {
           </span>
           <strong>{entry.name}</strong>
         </span>
-        <small>{entry.count} {entry.count === 1 ? 'folder' : 'folders'}</small>
-      </button>)}
+        <small>{rescan.isScanning(entry.name) ? 'Rescanning…' : `${entry.count} ${entry.count === 1 ? 'folder' : 'folders'}`}</small>
+      </button>
+      {rescan.canRescan(entry.name) && <Tooltip asChild content={`Rescan ${entry.name}`}>
+        <button type="button" className={`icon-button new-media-root-rescan ${rescan.isScanning(entry.name) ? 'spinning' : ''}`} aria-label={`Rescan ${entry.name}`} disabled={rescan.scanning} onClick={() => void rescan.rescanRoot(entry.name)}><Icon name="refresh" size={13} /></button>
+      </Tooltip>}
+      </div>)}
     </div>
 
     <div className="new-media-workspace">
