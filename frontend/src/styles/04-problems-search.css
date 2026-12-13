@@ -90,6 +90,8 @@
 .duplicate-copy-edition > :not(span):not(small) { width: min(280px, 100%); }
 .duplicate-copy-edition small { color: var(--muted); font-size: var(--t-xs); }
 .duplicate-copies-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); }
+.duplicate-copies-actions { display: flex; gap: var(--s2); }
+.duplicate-copy-edition small { color: var(--warn); }
 .duplicate-copies-foot p { flex: 1 1 320px; margin: 0; color: var(--faint); font-size: var(--t-xs); line-height: 1.5; }
 @media (max-width: 820px) {
   .duplicate-copy-pick { grid-template-columns: 18px minmax(0, 1fr); }
