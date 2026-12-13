@@ -27,7 +27,7 @@ import { integrationsApi } from '../api/modules/integrations'
 import { settingsApi } from '../api/modules/settings'
 import { upgradesApi } from '../api/modules/upgrades'
 import type { DownloadClient, InteractiveSearchResult, QualityProfile, UpgradeCandidate, UpgradeCleanupPreview, UpgradeMatchedFormat, UpgradeSearchResults } from '../types'
-import { MIXED_PROFILE, Page, defaultProfileLabel, libraryInvalidationEvents, tmdbPosterUrl } from './shared'
+import { MIXED_PROFILE, Page, RowPoster, defaultProfileLabel, libraryInvalidationEvents, tmdbPosterUrl } from './shared'
 import { useLiveEvent, useLiveRefresh } from '../lib/liveRefresh'
 import { useFreshLoad } from '../lib/freshness'
 import { HeadCheck } from '../components/SelectionBar'
@@ -723,9 +723,9 @@ export function UpgradeMediaPage() {
                   // opening it, so the checkbox must not also select the row.
                   onClick={(event) => { event.stopPropagation(); toggleChosen(excludeKey(item)) }}
                 >{included && <Icon name="check" size={11} />}</button>
-                <span className="new-media-poster">{item.posterRef
-                  ? <img src={tmdbPosterUrl(item.posterRef)} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                  : <Icon name={item.mediaType === 'movies' ? 'clapper' : 'tv-screen'} size={16} />}</span>
+                <RowPoster posterRef={item.posterRef} mediaType={item.mediaType} title={item.mediaTitle} to={item.mediaType === 'movies'
+                  ? (item.tmdbId ?? item.movieId) !== undefined ? `/movies/${item.tmdbId ?? item.movieId}` : undefined
+                  : item.tmdbId !== undefined ? `/shows/${item.tmdbId}` : undefined} />
                 <span className="new-media-match-copy upgrade-v2-title">
                   <strong>{item.mediaTitle}</strong>
                   <small>{detailParts.length

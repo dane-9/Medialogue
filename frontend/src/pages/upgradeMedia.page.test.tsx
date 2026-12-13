@@ -66,6 +66,13 @@ describe('Upgrade Media page', () => {
     expect(text()).toContain('WEB-DL')
   })
 
+  it("links each row's poster to the movie's page", async () => {
+    api.upgradeCandidates.mockResolvedValue([candidate({ tmdbId: 27205 })])
+    renderPage(<UpgradeMediaPage />, '/upgrade-media')
+    const link = await screen.findByRole('link', { name: 'Open Inception' })
+    expect(link.getAttribute('href')).toBe('/movies/27205')
+  })
+
   it('shows rows while the count and page settings are still loading', async () => {
     api.upgradeCandidateCount.mockReturnValue(new Promise(() => {}))
     api.downloadClients.mockReturnValue(new Promise(() => {}))

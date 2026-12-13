@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react'
 import { badgeColor } from '../lib/badgeColor'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { Tooltip } from '../components/Tooltip'
 import { PageTopbar } from '../components/Shell'
@@ -18,6 +18,17 @@ export function tmdbPosterUrl(reference?: string, size: TmdbPosterSize = 'w500')
   if (!reference) return undefined
   if (/^https?:\/\//i.test(reference)) return reference
   return `https://image.tmdb.org/t/p/${size}${reference.startsWith('/') ? reference : `/${reference}`}`
+}
+
+/** A small poster on a queue row (Replace Media, Upgrade Media). With a page
+ *  to go to it is a link there, outlined on hover; the row's own click is left alone. */
+export function RowPoster({ posterRef, mediaType, title, to }: { posterRef?: string; mediaType: 'movies' | 'shows'; title: string; to?: string }) {
+  const src = tmdbPosterUrl(posterRef, 'w92')
+  const art = src ? <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name={mediaType === 'shows' ? 'tv-screen' : 'clapper'} size={16} />
+  if (!to) return <span className="new-media-poster">{art}</span>
+  return <Tooltip asChild content={`Open ${title}`}>
+    <Link to={to} className="new-media-poster new-media-poster-link" aria-label={`Open ${title}`} onClick={(event) => event.stopPropagation()}>{art}</Link>
+  </Tooltip>
 }
 
 export function PosterImage({ reference, title, size }: { reference?: string; title: string; size?: TmdbPosterSize }) {

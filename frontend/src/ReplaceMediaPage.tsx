@@ -15,7 +15,7 @@ import { UpgradePill } from './components/UpgradePill'
 import { MediaHistoryModal } from './components/MediaHistoryModal'
 import { useConfirm } from './components/Confirm'
 import { formatBytes, ReleaseResults } from './components/ReleaseResults'
-import { tmdbPosterUrl } from './pages/shared'
+import { RowPoster } from './pages/shared'
 import { UpgradeCompare } from './pages/upgradeMedia'
 import { formatAge } from './lib/age'
 import { useFreshLoad } from './lib/freshness'
@@ -75,10 +75,10 @@ function formatScoreChange(value: number) {
 }
 
 function Poster({ item }: { item: ReplacementItem }) {
-  const src = tmdbPosterUrl(item.poster_ref ?? undefined)
-  return <span className="new-media-poster">{src
-    ? <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" />
-    : <Icon name={item.media_type === 'shows' ? 'tv-screen' : 'clapper'} size={16} />}</span>
+  const to = item.media_type === 'shows'
+    ? item.show_id ? `/shows/${item.show_id}` : undefined
+    : item.movie_id ? `/movies/${item.movie_id}` : undefined
+  return <RowPoster posterRef={item.poster_ref ?? undefined} mediaType={item.media_type === 'shows' ? 'shows' : 'movies'} title={item.title} to={to} />
 }
 
 export default function ReplaceMediaPage() {
