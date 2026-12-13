@@ -121,6 +121,8 @@ const ALIASES: Record<string, string[]> = {
   // checked before expansions, so DV prefers DV HDR10 over Dolby Vision even
   // if the latter happens to appear first in the response.
   dv: ['dv', 'dolby', 'vision'],
+  // DoVi is the other common scene spelling of Dolby Vision.
+  dovi: ['dv', 'dolby', 'vision'],
   hdr: ['hdr', 'hdr10'],
   'hdr10+': ['hdr10+'],
   hdr10p: ['hdr10+'],

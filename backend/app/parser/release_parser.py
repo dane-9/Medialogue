@@ -221,6 +221,7 @@ _KNOWN_NON_TITLE = {
     "hdr10+",
     "hdr10plus",
     "dv",
+    "dovi",
     "hlg",
     "dolby",
     "vision",
@@ -773,7 +774,7 @@ def _attributes(normalized: str) -> ReleaseAttributes:
 def _hdr(normalized: str) -> HDRInfo:
     folded = _normalize_punctuation_phrase(normalized)
     return HDRInfo(
-        dolby_vision=bool(re.search(r"(?<![a-z0-9])(?:dv|dolby vision)(?![a-z0-9])", folded)),
+        dolby_vision=bool(re.search(r"(?<![a-z0-9])(?:dv|dovi|dolby vision)(?![a-z0-9])", folded)),
         hdr=bool(re.search(r"(?<![a-z0-9])hdr(?![0-9a-z])", folded)),
         hdr10=bool(re.search(r"(?<![a-z0-9])hdr10(?!\+| ?plus(?![a-z0-9])|[a-z0-9])", folded)),
         # HDR10+ is also spelled out (HDR10Plus, HDR10.Plus) or shortened (HDR10P).

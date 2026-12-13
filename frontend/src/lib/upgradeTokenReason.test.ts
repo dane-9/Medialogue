@@ -31,6 +31,21 @@ describe('the HDR10P spelling', () => {
   })
 })
 
+describe('the DoVi spelling', () => {
+  it('lights DoVi and the HDR beside it, even when the current release already says HDR', () => {
+    const tokens = diffReleaseTokens(
+      'Spider-Man.Far.From.Home.2019.IMAX.Hybrid.2160p.CORE.WEB-DL.TrueHD.Atmos.7.1.DoVi.HDR.H.265-Miles',
+      'Spider-Man.Far.from.Home.2019.IMAX.2160p.CORE.WEB-DL.TrueHD.7.1.Atmos.HDR.HEVC-FLUX',
+    )
+    const reasons = shareCombinedDynamicRangeReasons(tokens, tokens.map((token) => upgradeTokenReason(token, {
+      upgradeTypes: ['custom_format'], addedCustomFormats: [{ name: 'DV HDR10', delta: 50 }],
+    })))
+    const reasonOf = (text: string) => reasons[tokens.findIndex((token) => token.text === text)]
+    expect(reasonOf('DoVi')).toBe('Custom Format: DV HDR10 +50')
+    expect(reasonOf('HDR')).toBe('Custom Format: DV HDR10 +50')
+  })
+})
+
 describe('upgradeTokenReason', () => {
   it('says nothing about a token the current release already has', () => {
     const token = diffReleaseTokens(CANDIDATE, CURRENT).find((entry) => entry.text === 'Thing')

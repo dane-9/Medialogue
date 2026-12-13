@@ -554,6 +554,12 @@ def test_hdr10p_is_hdr10_plus() -> None:
     assert parsed.hdr.values == ("Dolby Vision", "HDR10+")
 
 
+def test_dovi_is_dolby_vision() -> None:
+    parsed = parse_release("Spider-Man.Far.From.Home.2019.IMAX.Hybrid.2160p.CORE.WEB-DL.TrueHD.Atmos.7.1.DoVi.HDR.H.265-Miles")
+    assert parsed.hdr.dolby_vision and parsed.hdr.hdr
+    assert "DoVi" not in parsed.unknown_tokens
+
+
 @pytest.mark.parametrize(
     ("name", "edition"),
     [
