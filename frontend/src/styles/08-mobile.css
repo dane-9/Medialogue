@@ -1,0 +1,142 @@
+/* Phones and narrow windows (900px and below), page by page. The shell itself
+   (drawer navigation, topbar, dialogs) is at the end of 05-cohesion.css. */
+@media (max-width: 900px) {
+  /* Rows of folder, client and status chips swipe sideways instead of
+     wrapping into a tall block. */
+  .new-media-roots { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .new-media-roots::-webkit-scrollbar { display: none; }
+  .new-media-root-wrap, .new-media-roots > .new-media-root { flex: none; }
+
+  /* ------------------------------------------------ New, Upgrade, Replace */
+  /* One column that scrolls with the page, rather than a fixed-height
+     workspace of side-by-side panes. */
+  .new-media-workspace,
+  .new-media-workspace.upgrade-v3 { display: block; width: 100%; height: auto; min-height: 0; }
+  .new-media-workspace > .new-media-scroll { overflow: visible; scrollbar-gutter: auto; }
+  .new-media-workspace > .new-media-add,
+  .new-media-workspace.upgrade-v3 > .new-media-add {
+    position: sticky;
+    z-index: 3;
+    bottom: 0;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    margin: var(--s2) 0 0;
+    box-shadow: 0 -8px 20px rgba(0, 0, 0, .35);
+  }
+  .new-media-add > .toolbar-spacer { display: none; }
+  .new-media-add > .button { margin-left: auto; }
+  .new-media-add-warning { flex-basis: 100%; text-align: left; }
+  .new-media-add-profile .dropdown-trigger { min-width: 0; }
+
+  /* New Media: what is detected wraps under the folder name. */
+  .new-media-combined-cell { flex-wrap: wrap; row-gap: var(--s1); padding-block: var(--s2); }
+  .new-media-folder-cell > .new-media-combined-copy { flex: 1 1 0; }
+  /* The whole folder name, wrapped, rather than cut off at the screen edge. */
+  .new-media-combined-copy code { white-space: normal; overflow-wrap: anywhere; }
+  .new-media-folder-cell > .new-media-combined-end { flex-basis: 100%; justify-items: start; padding-left: calc(16px + 36px + var(--s3) * 2); }
+  .new-media-combined-end > span { justify-self: start; }
+  .new-media-combined-end .new-media-edition-cell.optional { visibility: visible; opacity: 1; }
+  /* A Quality Profile shown only on hover has no hover here: it is set for
+     every folder at once in the bar below. */
+  .new-media-combined-end .new-media-profile-cell.optional { display: none; }
+  /* The other matches for the chosen folder rise from the bottom of the screen. */
+  .new-media-alt-pane.new-media-alt-idle { display: none; }
+  .new-media-workspace > .new-media-alt-pane {
+    position: fixed;
+    z-index: 25;
+    inset: auto 0 0 0;
+    max-height: 62dvh;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    box-shadow: 0 -16px 40px rgba(0, 0, 0, .55);
+  }
+
+  /* Upgrade and Replace Media: each title is a card. Current across the top,
+     then the upgrade or replacement beside its button. */
+  .upgrade-v2-filters { flex-direction: column; gap: var(--s3); }
+  .upgrade-v2-filters > * { min-width: 0; max-width: 100%; }
+  .upgrade-v2-status-group { order: 0; margin: 0; }
+  .upgrade-v2-status-group .new-media-roots-label { text-align: left; }
+  .upgrade-v2-status-group .new-media-roots { justify-content: flex-start; }
+  .replace-layout .downloads-rail-group { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+  .replace-layout .downloads-rail-group::-webkit-scrollbar { display: none; }
+  .replace-layout .downloads-rail-title { flex: none; }
+  .replace-layout .downloads-rail-item { flex: none; }
+
+  /* No gap before the button column, which showed as a dark stripe. */
+  .new-media-workspace.upgrade-v3 > .new-media-scroll { grid-template-columns: minmax(0, 1fr) auto; column-gap: 0; }
+  /* The list starts under the filters, not pushed down to fill the screen. */
+  .page > .replace-layout { flex: none; min-height: 0; align-content: start; }
+  .replace-layout > .downloads-main > .new-media-workspace { flex: none; min-height: 0; }
+  .upgrade-v3 > .new-media-scroll > .new-media-col-head.head-with-check { grid-column: 1 / -1; }
+  .upgrade-v3 > .new-media-scroll > .new-media-col-head:not(.head-with-check),
+  .upgrade-v3 .upgrade-v3-rail-head { display: none; }
+  .upgrade-v3 .upgrade-v2-empty { grid-column: 1 / -1; }
+  .upgrade-v3 .upgrade-v2-current { grid-column: 1 / -1; flex-wrap: wrap; row-gap: var(--s1); margin-top: var(--s2); border-top: 1px solid var(--line); border-bottom: 0; }
+  .upgrade-v3 .upgrade-v2-change { grid-column: 1; flex-wrap: wrap; row-gap: var(--s2); border-right: 0; }
+  .upgrade-v3 .upgrade-v2-change > .upgrade-v2-side { flex-basis: 100%; }
+  /* The release name wraps, so its line grows, and the button goes under it. */
+  .upgrade-v2-line { flex-wrap: wrap; row-gap: var(--s2); }
+  .upgrade-v2-line > .upgrade-v2-action { width: auto; height: auto; margin-left: 0; }
+  .upgrade-v2-line > .upgrade-v2-action .button { margin-block: 0; }
+  .upgrade-v3 .upgrade-v3-rail { grid-column: 2; align-self: stretch; padding: 0 var(--s2); border: 1px solid var(--line); border-top: 0; border-left: 0; background: var(--surface); }
+  .upgrade-v2-current > .new-media-match-copy.upgrade-v2-title { flex: 1 1 0; max-width: none; }
+  /* The release on disk goes under the title, left-aligned like it. */
+  .upgrade-v2-current > .upgrade-v2-side { flex-basis: 100%; min-width: 0; margin-left: 0; align-items: flex-start; text-align: left; }
+  .upgrade-v2-current .upgrade-v2-line { justify-content: flex-start; }
+  .upgrade-v2-side::before { display: none; }
+  .upgrade-v3 .upgrade-v2-current .upgrade-v2-release { text-align: left; }
+  .replace-v3 .upgrade-v2-title > .replace-lost { width: auto; }
+  .replace-lost-inner { max-width: 100%; }
+}
+
+@media (max-width: 900px) {
+  /* ---------------------------------------- Movie and show pages, Backups */
+  /* One column the width of the screen. Auto columns took the width of the
+     widest content, a long overview or release name, and ran off the edge. */
+  .detail-single, .backups-page, .backups-block { grid-template-columns: minmax(0, 1fr); }
+  .detail-top > *, .detail-single > * { min-width: 0; }
+  .detail-hero { gap: var(--s3); }
+
+  /* ----------------------------------------------------------- Problems */
+  .problems-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .problems-toolbar-rest { flex-wrap: wrap; }
+  .problems-toolbar-rest .dropdown-trigger.select { flex: 1 1 120px; min-width: 0; }
+  .problems-toolbar-actions { margin-left: 0; flex-wrap: wrap; }
+  /* An open Problem: back button and title on one line, title wrapping in
+     full, then its priority and actions underneath. */
+  .problems-detail-head { flex-wrap: wrap; row-gap: var(--s2); }
+  .problems-detail-head > div:not(.problems-detail-actions) { flex: 1 1 0; min-width: 0; }
+  .problems-detail-head h2 { flex-wrap: wrap; row-gap: var(--s1); }
+  .problems-detail-title { white-space: normal; overflow: visible; }
+  .problems-detail-actions { flex-basis: 100%; justify-content: flex-start; }
+}
+
+@media (max-width: 900px) {
+  /* ------------------------------------------------------ Panels, Backups */
+  /* A panel's title, count and its search or buttons stack when they do
+     not fit on one line. */
+  .panel-header { flex-wrap: wrap; row-gap: var(--s2); }
+  .panel-heading { flex-wrap: wrap; row-gap: 2px; }
+  .panel-header .panel-note { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .button-row { flex-wrap: wrap; }
+  .backups-tabs { overflow-x: auto; scrollbar-width: none; }
+  /* The torrent archive keeps the release and its backup state; size and
+     age are details for a wider screen. */
+  .archive-table th:nth-child(2), .archive-table td:nth-child(2),
+  .archive-table th:nth-child(3), .archive-table td:nth-child(3) { display: none; }
+  .archive-title strong, .archive-release { white-space: normal; overflow-wrap: anywhere; }
+}
+
+@media (max-width: 900px) {
+  .archive-table th:nth-child(5), .archive-table td:nth-child(5) { display: none; }
+  .archive-release { white-space: nowrap; }
+
+  /* --------------------------------------------------------------- Events */
+  /* Icon, time, kind and actions on one line, the message under them at
+     full width. Actions show without a hover, which a touch screen lacks. */
+  .event-columns { grid-template-columns: 18px auto minmax(0, 1fr); }
+  .event-columns > :nth-child(n+4) { display: none; }
+  .event-row-main { grid-template-columns: 18px auto minmax(0, 1fr) auto; row-gap: var(--s1); }
+  .event-row-main > .event-body { grid-column: 2 / -1; grid-row: 2; }
+  .event-row-actions { opacity: 1; }
+}

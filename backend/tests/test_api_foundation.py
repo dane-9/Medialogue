@@ -566,3 +566,24 @@ def test_a_scan_puts_new_titles_in_the_library_of_their_folder(client: TestClien
         assert asyncio.run(library_ids()) == (ids["movies"], ids["shows"])
     finally:
         shutil.rmtree(fixture_root, ignore_errors=True)
+
+
+def test_the_live_event_stream_holds_no_database_connection(client, monkeypatch) -> None:
+    """An open stream per tab must not keep a pooled connection checked out,
+    or a few tabs exhaust the pool and every request hangs."""
+    from app.api import jobs as jobs_api
+    from app.db import session as db_session
+
+    assert client.get("/api/v1/events/stream").status_code == 401
+
+    seen: list[int] = []
+
+    async def one_heartbeat(_request):
+        seen.append(db_session.engine.pool.checkedout())
+        yield ": heartbeat\n\n"
+
+    monkeypatch.setattr(jobs_api, "_event_stream", one_heartbeat)
+    _login(client)
+    response = client.get("/api/v1/events/stream")
+    assert response.status_code == 200
+    assert seen == [0]

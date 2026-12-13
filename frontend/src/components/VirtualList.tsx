@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useState } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
 // A library can hold thousands of titles. Rendering only the rows near the
@@ -92,12 +92,24 @@ export function useVirtualRows<T>(items: T[], columnCount: number) {
   const [body, setBody] = useState<HTMLTableSectionElement | null>(null)
   const [rowHeight, setRowHeight] = useState(48)
   const range = useWindowRange(body, items.length, rowHeight)
+  // Every row's height as last measured, by position. The average is over all
+  // of them, not just the rows on screen: rows of different heights (names
+  // that wrap on a narrow screen) otherwise made each new average move the
+  // range, which brought other rows and another average, without end.
+  const heights = useRef(new Map<number, number>())
+  // A list of another length starts its measurements again. Not on every new
+  // array: callers may build one per render, and clearing each time would
+  // bring the loop back. Heights kept for a same-length list are estimates.
+  useLayoutEffect(() => { heights.current.clear() }, [items.length])
 
   useLayoutEffect(() => {
     if (!body) return
     const rows = [...body.querySelectorAll<HTMLTableRowElement>(':scope > tr:not(.virtual-spacer)')]
     if (!rows.length) return
-    const average = rows.reduce((sum, row) => sum + row.getBoundingClientRect().height, 0) / rows.length
+    rows.forEach((row, index) => heights.current.set(range.start + index, row.getBoundingClientRect().height))
+    let total = 0
+    heights.current.forEach((height) => { total += height })
+    const average = total / heights.current.size
     if (Math.abs(average - rowHeight) >= 0.5) setRowHeight(average)
   })
 

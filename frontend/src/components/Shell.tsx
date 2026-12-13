@@ -83,8 +83,19 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
   const [replaceCount, setReplaceCount] = useState(0)
   const newMediaCountGeneration = useRef(0)
   const [pageTopbarHost, setPageTopbarHost] = useState<HTMLDivElement | null>(null)
+  // On a narrow screen the sidebar is a drawer, opened from the topbar.
+  const [navOpen, setNavOpen] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
+
+  // Going anywhere closes the drawer, so the page chosen is what shows.
+  useEffect(() => { setNavOpen(false) }, [location.pathname, location.search])
+  useEffect(() => {
+    if (!navOpen) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setNavOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [navOpen])
 
   // Job events, explicit New Media changes, route changes and the fallback poll
   // can overlap. Only the newest request may update the badge, otherwise a
@@ -168,13 +179,15 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
   const libraryOnScreen = location.pathname.startsWith('/library/') ? libraries?.find((library) => location.pathname === `/library/${library.id}`) : undefined
   const currentTitle = libraryOnScreen ? libraryOnScreen.name : location.pathname.startsWith('/movies') ? 'Movies' : location.pathname.startsWith('/shows') ? 'Shows' : location.pathname.startsWith('/new-media') ? 'New Media' : location.pathname.startsWith('/replace-media') ? 'Replace Media' : location.pathname.startsWith('/upgrade-media') ? 'Upgrade Media' : location.pathname.startsWith('/downloads') ? 'Downloads' : location.pathname.startsWith('/blocklist') ? 'Blocklist' : location.pathname.startsWith('/problems') ? 'Problems' : location.pathname.startsWith('/backups') ? 'Backups' : location.pathname.startsWith('/custom-formats') ? 'Custom Formats' : location.pathname.startsWith('/quality-profiles') ? 'Quality Profiles' : location.pathname.startsWith('/tasks') ? 'Tasks' : location.pathname.startsWith('/events') ? 'Events' : location.pathname.startsWith('/settings') ? 'Settings' : 'Medialogue'
 
-  return <PlexAvailableContext.Provider value={plexAvailable}><PageTopbarHostContext.Provider value={pageTopbarHost}><div className="app-shell">
-    <aside className="sidebar">
+  return <PlexAvailableContext.Provider value={plexAvailable}><PageTopbarHostContext.Provider value={pageTopbarHost}><div className={`app-shell ${navOpen ? 'nav-open' : ''}`}>
+    <div className="nav-scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
+    <aside className="sidebar" id="app-sidebar">
       <div className="brand" onContextMenu={(event) => { event.preventDefault(); setTitlebarMenu({ x: event.clientX, y: event.clientY }) }}>
         <div className="brand-identity" onClick={() => navigate('/movies')} role="button" tabIndex={0}>
           <img className="brand-banner" src={medialogueBanner} alt="Medialogue" />
         </div>
-        <GlobalSearchButton onOpen={() => setSearchOpen(true)} />
+        <GlobalSearchButton onOpen={() => { setNavOpen(false); setSearchOpen(true) }} />
+        <button type="button" className="icon-button nav-close" aria-label="Close menu" onClick={() => setNavOpen(false)}><Icon name="close" size={16} /></button>
       </div>
       <div className="sidebar-scroll">
         <LibraryNav onEdit={(library) => setLibraryDialog({ library })} />
@@ -191,6 +204,11 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
     </aside>
     <main className="main-area">
       <header className="topbar">
+        <button type="button" className="nav-toggle" aria-label="Open menu" aria-controls="app-sidebar" aria-expanded={navOpen} onClick={() => setNavOpen(true)}>
+          <Icon name="menu" size={18} />
+          {/* What is waiting stays visible with the menu closed. */}
+          {problemCount + newMediaCount > 0 && <span className={`nav-toggle-dot ${problemCount ? 'alert' : ''}`} />}
+        </button>
         <div className="topbar-page-host" ref={setPageTopbarHost}>{!pageTopbarHost && <strong>{currentTitle}</strong>}</div>
       </header>
       <div className="page-scroll"><div className="page-content">{children}</div></div>

@@ -294,6 +294,35 @@ a.download-kind:hover { filter: brightness(1.35); }
   .downloads-rail-title { padding: 0 var(--s2) 0 0; }
   .downloads-rail-item { width: auto; }
   .rail-label { flex: none; }
+  /* The items sit side by side in the strip, not stacked as in the rail. */
+  .downloads-rail-items > div { display: flex; flex-wrap: wrap; gap: 2px; }
+}
+@media (max-width: 900px) {
+  /* A phone: each filter group is one row that swipes sideways, so the
+     filters cost a few lines instead of a screen. */
+  .downloads-rail { max-height: none; gap: var(--s2); padding: var(--s2); }
+  .downloads-rail-group { flex-wrap: nowrap; min-width: 0; }
+  .downloads-rail-title { flex: none; width: auto; padding: 0 var(--s1) 0 0; }
+  .downloads-rail-title > svg { display: none; }
+  .downloads-rail-items, .downloads-rail-items.collapsed { display: block; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .downloads-rail-items::-webkit-scrollbar { display: none; }
+  .downloads-rail-items > div { flex-wrap: nowrap; overflow: visible; }
+  .downloads-rail-item { flex: none; height: 32px; padding: 0 var(--s2); background: var(--raised); }
+  .downloads-rail-settings { display: none; }
+  .downloads-clients { flex-wrap: nowrap; overflow-x: auto; }
+  .downloads-clients .new-media-root { flex: none; }
+
+  /* The table keeps what matters on a small screen: the release, its
+     progress and its status. The rest is a row's details on a desktop. */
+  .downloads-table th:nth-child(n+5), .downloads-table td:nth-child(n+5),
+  .downloads-table th:nth-child(2), .downloads-table td:nth-child(2) { display: none; }
+  .downloads-table .download-cross-seed-detail td { display: table-cell; }
+  .downloads-table { table-layout: fixed; width: 100%; }
+  .downloads-table th:nth-child(1) { width: auto; }
+  .downloads-table th:nth-child(3) { width: 92px; }
+  .downloads-table th:nth-child(4) { width: 96px; }
+  .download-name strong { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .downloads-table td { height: auto; padding-block: var(--s2); }
 }
 
 .event-details pre {

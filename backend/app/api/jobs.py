@@ -9,8 +9,9 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import String, case, cast, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import require_admin, require_csrf
+from app.api.dependencies import get_current_session, require_admin, require_csrf
 from app.core.errors import AppError
+from app.db import session as db_session
 from app.db.session import get_db
 from app.models.auth import AdminUser
 from app.models.domain import Event, Job, JobStatus, Severity
@@ -230,7 +231,13 @@ async def _event_stream(request: Request) -> AsyncIterator[str]:
 
 
 @router.get("/events/stream")
-async def event_stream(request: Request, _: AdminUser = Depends(require_admin)) -> StreamingResponse:
+async def event_stream(request: Request) -> StreamingResponse:
+    # Signed in is checked with a session of its own, closed before streaming.
+    # Through Depends(get_db) the session, and its pooled connection, would
+    # stay open for as long as the stream does: one connection per open tab,
+    # until the pool ran dry and every request waited and failed.
+    async with db_session.async_session_factory() as db:
+        await get_current_session(request, db)
     return StreamingResponse(
         _event_stream(request),
         media_type="text/event-stream",

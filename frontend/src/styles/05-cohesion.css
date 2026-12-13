@@ -727,3 +727,66 @@ select.input { background-color: var(--input-bg); }
 /* Media folder leads the Setup step rather than being a step of its own. */
 .wizard-field-block { display: grid; gap: var(--s2); }
 .wizard-field-block > .field-label { margin-bottom: 0; }
+
+
+/* ---------------------------------------------------------------- Mobile --
+   Below 900px the sidebar is a drawer over the page, opened from the topbar's
+   menu button, and the page takes the whole width. */
+.nav-toggle, .nav-close, .nav-scrim { display: none; }
+@media (max-width: 900px) {
+  body { min-width: 0; }
+  html:has(.app-shell) { overflow-x: hidden; }
+  .main-area { margin-left: 0; }
+
+  .sidebar {
+    z-index: 30;
+    width: min(300px, 86vw);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform .2s ease, visibility 0s linear .2s;
+  }
+  .nav-open .sidebar { transform: none; visibility: visible; transition: transform .2s ease; }
+  .nav-scrim { position: fixed; z-index: 29; inset: 0; display: block; background: rgba(8, 10, 14, .55); opacity: 0; pointer-events: none; transition: opacity .2s ease; }
+  .nav-open .nav-scrim { opacity: 1; pointer-events: auto; }
+  .nav-close { display: grid; flex: none; }
+  /* Rows a thumb can hit. */
+  .sidebar .nav-item { min-height: 40px; }
+  .sidebar-health-link { min-height: 34px; }
+
+  .topbar { gap: var(--s2); padding: 0 var(--s3); }
+  .nav-toggle {
+    position: relative;
+    display: grid;
+    width: 36px;
+    height: 36px;
+    flex: none;
+    place-items: center;
+    margin-left: calc(var(--s1) * -1);
+    border: 0;
+    border-radius: var(--r-md);
+    color: var(--muted);
+    background: transparent;
+  }
+  .nav-toggle:hover, .nav-toggle:focus-visible { color: var(--text); background: var(--raised); }
+  .nav-toggle-dot { position: absolute; top: 7px; right: 7px; width: 8px; height: 8px; border: 2px solid #22262d; border-radius: var(--r-full); background: var(--accent); }
+  .nav-toggle-dot.alert { background: var(--err); }
+
+  /* The heading keeps its title; actions scroll sideways rather than squeeze it. */
+  .topbar-page-copy p { display: none; }
+  .topbar-page-heading { gap: var(--s2); }
+  .topbar-page-actions { max-width: 60%; overflow-x: auto; scrollbar-width: none; }
+  .topbar-page-actions::-webkit-scrollbar { display: none; }
+
+  .page-content { padding: var(--s3); }
+  /* Two posters across a phone, more as the screen widens. */
+  .media-grid, .show-grid { --card-w: 140px; gap: var(--s2); }
+  /* Wide tables scroll sideways inside their panel, never the whole page. */
+  .table-panel, .panel:has(> table) { overflow-x: auto; }
+
+  /* Dialogs use the whole screen width, and nearly all its height. */
+  .modal-backdrop { padding: var(--s2); }
+  .modal, .modal-wide { width: 100%; max-height: calc(100dvh - var(--s4)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar, .nav-scrim { transition: none !important; }
+}
