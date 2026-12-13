@@ -84,4 +84,31 @@ describe('Problems page', () => {
     expect(screen.getByRole('button', { name: 'Remove all from qBittorrent' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Open Media Folders/ })).toBeNull()
   })
+
+  it('keeps one copy of a season and deletes the other', async () => {
+    api.problemsPage.mockResolvedValue({ items: [problem({
+      code: 'DUPLICATE_EPISODE_RELEASE', reason: 'DUPLICATE_EPISODE_RELEASE', title: 'Episodes in this season have more than one copy',
+      subject: 'Dollface · Season 1', workflow: 'manual', entityType: 'season', entityId: 'season-1', availableActions: ['keep_duplicate_copy', 'dismiss', 'recheck'],
+      details: {
+        episodes: [{ label: 'S01E01' }, { label: 'S01E02' }],
+        copies: [
+          { key: 'r-a', show_release_id: 'r-a', release_name: 'Dollface.S01.1080p-A', release_scope: 'season_pack', custom_format_score: 30, episode_numbers: [1, 2], folder: '/shows/A' },
+          { key: 'r-b', show_release_id: 'r-b', release_name: 'Dollface.S01.2160p-B', release_scope: 'season_pack', custom_format_score: 45, episode_numbers: [1, 2], folder: '/shows/B' },
+        ],
+      },
+    })], total: 1, pages: 1, page: 1, pageSize: 100 })
+    api.resolveProblem.mockResolvedValue(problem({ status: 'resolved' }))
+
+    renderPage(<ProblemsPage />, '/problems')
+    const better = await screen.findByRole('radio', { name: /2160p-B/ })
+    expect(screen.getByText('+15')).toBeTruthy()
+    expect(screen.getAllByText(/Has E01–E02/)).toHaveLength(2)
+    // The generic "delete it yourself" guidance is gone.
+    expect(screen.queryByText(/Medialogue will not delete media/)).toBeNull()
+
+    fireEvent.click(better)
+    fireEvent.click(screen.getByRole('button', { name: 'Keep this copy, delete the other' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete the other copy' }))
+    await waitFor(() => expect(api.resolveProblem).toHaveBeenCalledWith('problem-1', 'keep_duplicate_copy', { copy_key: 'r-b' }))
+  })
 })

@@ -187,6 +187,8 @@ class ShowDetailResponse(ShowSummaryResponse):
     recent_events: list[ShowEventResponse] = Field(default_factory=list)
     problems: list[ShowProblemResponse] = Field(default_factory=list)
     storage_roots: list[ShowStorageRootResponse] = Field(default_factory=list)
+    #: The category of the show's media folder: a season download defaults to it.
+    folder_category: str | None = None
     last_observed_at: datetime | None = None
     torrent_history: list[MovieTorrentHistoryResponse] = Field(default_factory=list)
     incoming_downloads: list[ShowIncomingDownloadResponse] = Field(default_factory=list)

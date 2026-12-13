@@ -10690,6 +10690,11 @@
             "title": "Include Year In Show Folder",
             "type": "boolean"
           },
+          "replace_current_season": {
+            "default": false,
+            "title": "Replace Current Season",
+            "type": "boolean"
+          },
           "replace_same_edition": {
             "default": false,
             "title": "Replace Same Edition",
@@ -11605,6 +11610,17 @@
           "episodes_present": {
             "title": "Episodes Present",
             "type": "integer"
+          },
+          "folder_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Category"
           },
           "id": {
             "format": "uuid",

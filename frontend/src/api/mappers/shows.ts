@@ -101,6 +101,7 @@ export function mapShow(value: ShowSummaryDto | ShowDetailDto): Show {
       eta: item.eta_seconds ? formatEta(item.eta_seconds) : undefined,
     })),
     problems: (detail?.problems ?? []).map(mapEvidence),
+    folderCategory: detail?.folder_category ?? undefined,
     storageRoots: detail?.storage_roots?.map((root) => ({ id: root.id, name: root.name, path: root.path, health: root.health ?? undefined })),
     lastObservedAt: value.last_observed_at ?? undefined,
     torrentStatus: mapTorrentStatus(value.torrent_status),

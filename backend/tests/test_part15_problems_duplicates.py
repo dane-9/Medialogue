@@ -679,3 +679,132 @@ def test_keeping_one_duplicate_copy_deletes_the_other_and_resolves(client: TestC
         assert [(item["id"], item["state"]) for item in movie["releases"]] == [(str(first_id), "current")]
     finally:
         shutil.rmtree(root_path, ignore_errors=True)
+
+
+async def seed_season_duplicate(db, root: Path, client_id: uuid.UUID, *, extra_in_second: bool = False):
+    from app.models.domain import ReleaseScope, TorrentClientObservation
+    from app.services.shows import recheck_season_duplicate_problem
+
+    storage = StorageRoot(name="Shows", resolved_root_path=str(root), media_type=MediaType.SHOWS,
+                          access_mode=AccessMode.READ_WRITE, enabled=True)
+    show = Show(title="Dollface", year=2019, tmdb_id=194764, identity_state=IdentityState.MATCHED)
+    db.add_all([storage, show]); await db.flush()
+    season = Season(show_id=show.id, season_number=1, monitored=True)
+    db.add(season); await db.flush()
+    episodes = {}
+    for number in (1, 2, 3):
+        episode = Episode(show_id=show.id, season_id=season.id, season_number=1, episode_number=number,
+                          monitored=True, presence_state=PresenceState.PRESENT)
+        db.add(episode); await db.flush()
+        episodes[number] = episode
+    show_dir = root / "Dollface 2019"
+    directory = MediaDirectory(storage_root_id=storage.id, resolved_path=str(show_dir), reported_path=str(show_dir), exists=True)
+    db.add(directory); await db.flush()
+    packs = [("Dollface S01 1080p WEB-DL-A", (1, 2), None), ("Dollface S01 2160p WEB-DL-B", (1, 2, 3) if extra_in_second else (1, 2), "b" * 40)]
+    if not extra_in_second:
+        # E03 has its one file outside both packs.
+        loose = show_dir / "Dollface S01E03 1080p WEB-DL-C.mkv"
+        loose.parent.mkdir(parents=True, exist_ok=True); loose.write_bytes(b"e3")
+        media = MediaFile(media_directory_id=directory.id, relative_path=loose.name, filename=loose.name,
+                          media_role=MediaRole.EPISODE_VIDEO, exists=True)
+        db.add(media); await db.flush()
+        db.add(EpisodeMediaMap(episode_id=episodes[3].id, media_file_id=media.id))
+    release_ids = []
+    for name, numbers, info_hash in packs:
+        release = ShowRelease(show_id=show.id, season_id=season.id, raw_release_name=name, release_scope=ReleaseScope.SEASON_PACK,
+                              release_state=ReleaseState.CURRENT, current_custom_format_score=10)
+        db.add(release); await db.flush()
+        release_ids.append(release.id)
+        (show_dir / name).mkdir(parents=True)
+        (show_dir / name / "info.nfo").write_text("sidecar")
+        for number in numbers:
+            filename = f"{name.replace('S01', f'S01E{number:02d}')}.mkv"
+            (show_dir / name / filename).write_bytes(name.encode())
+            media = MediaFile(media_directory_id=directory.id, relative_path=f"{name}/{filename}", filename=filename,
+                              media_role=MediaRole.EPISODE_VIDEO, exists=True)
+            db.add(media); await db.flush()
+            db.add(EpisodeMediaMap(episode_id=episodes[number].id, media_file_id=media.id, show_release_id=release.id))
+        if info_hash:
+            torrent = Torrent(info_hash=info_hash, name=name, metadata_json={})
+            db.add(torrent); await db.flush()
+            db.add(ShowReleaseTorrent(show_release_id=release.id, torrent_id=torrent.id, association_type=AssociationType.ATTACHED))
+            db.add(TorrentClientObservation(torrent_id=torrent.id, download_client_id=client_id, is_present=True,
+                                            reported_save_path=str(show_dir)))
+    await db.flush()
+    await recheck_season_duplicate_problem(db, season.id)
+    problem = await db.scalar(select(Problem).where(Problem.reason == "DUPLICATE_EPISODE_RELEASE", Problem.status == ProblemStatus.OPEN))
+    return season.id, release_ids, problem.id if problem else None
+
+
+def _keep_season_copy(client, headers, problem_id, key):
+    from app.api.downloads import get_qbittorrent_client_factory
+
+    removed: list[str] = []
+
+    class FakeQBit:
+        def __init__(self, *args, **kwargs): pass
+        async def remove_torrent(self, info_hash, *, delete_files=False): removed.append(info_hash)
+        async def close(self): pass
+
+    client.app.dependency_overrides[get_qbittorrent_client_factory] = lambda: FakeQBit
+    try:
+        response = client.post(f"/api/v1/problems/{problem_id}/resolve", headers=headers,
+                               json={"action": "keep_duplicate_copy", "payload": {"copy_key": key}})
+    finally:
+        client.app.dependency_overrides.clear()
+    return response, removed
+
+
+def _shows_client(client, headers) -> uuid.UUID:
+    created = client.post("/api/v1/download-clients", headers=headers, json={
+        "name": "Shows qBit", "url": "http://qbit.test:8080", "username": "u", "password": "p", "scope": "shows", "enabled": True,
+    })
+    assert created.status_code == 201, created.text
+    return uuid.UUID(created.json()["id"])
+
+
+def test_season_duplicates_are_one_problem_and_keeping_a_pack_deletes_the_other(client: TestClient) -> None:
+    headers = login(client)
+    root = Path.cwd() / f"part15-keep-season-{uuid.uuid4().hex}"
+    root.mkdir()
+    try:
+        client_id = _shows_client(client, headers)
+        season_id, (first_id, second_id), problem_id = db_run(lambda db: seed_season_duplicate(db, root, client_id))
+        problem = client.get(f"/api/v1/problems/{problem_id}").json()
+        assert problem["available_actions"][0] == "keep_duplicate_copy"
+        assert problem["subject"] == "Dollface · Season 1"
+        assert [item["label"] for item in problem["details"]["episodes"]] == ["S01E01", "S01E02"]
+        assert {item["key"] for item in problem["details"]["copies"]} == {str(first_id), str(second_id)}
+        assert client.get("/api/v1/problems?reason=DUPLICATE_EPISODE_RELEASE&status=open").json()["total"] == 1
+
+        response, removed = _keep_season_copy(client, headers, problem_id, str(first_id))
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "resolved"
+        assert removed == ["b" * 40]
+        show_dir = root / "Dollface 2019"
+        assert sorted(path.name for path in show_dir.iterdir()) == ["Dollface S01 1080p WEB-DL-A", "Dollface S01E03 1080p WEB-DL-C.mkv"]
+
+        async def state(db):
+            releases = (await db.scalars(select(ShowRelease.id))).all()
+            season = await db.get(Season, season_id)
+            return set(releases), season.monitored
+        releases, monitored = db_run(state)
+        assert releases == {first_id} and monitored is True
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_keeping_a_pack_that_lacks_an_episode_of_the_other_is_refused(client: TestClient) -> None:
+    headers = login(client)
+    root = Path.cwd() / f"part15-keep-season-lost-{uuid.uuid4().hex}"
+    root.mkdir()
+    try:
+        client_id = _shows_client(client, headers)
+        _season_id, (first_id, _second_id), problem_id = db_run(lambda db: seed_season_duplicate(db, root, client_id, extra_in_second=True))
+        response, removed = _keep_season_copy(client, headers, problem_id, str(first_id))
+        assert response.status_code == 409, response.text
+        assert "S01E03" in response.json()["error"]["message"]
+        assert removed == []
+        assert len(list((root / "Dollface 2019").iterdir())) == 2
+    finally:
+        shutil.rmtree(root, ignore_errors=True)

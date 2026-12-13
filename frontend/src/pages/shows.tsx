@@ -16,7 +16,7 @@ import { useFreshLoad } from '../lib/freshness'
 import { IncomingReleaseRow, useLiveDownloads, withLiveUpdate } from '../components/IncomingDownload'
 import { CustomFiltersModal, LibraryFilterMenu, useCustomFilters } from '../components/CustomFilters'
 import { showFilterFields } from '../lib/libraryFilterFields'
-import { InteractiveSearchDialog } from '../components/InteractiveSearchDialog'
+import { SeasonDownloadWizard } from '../components/SeasonDownloadWizard'
 import { LibraryHistoryModal } from '../components/LibraryHistoryModal'
 import { LibraryContextMenu } from '../components/LibraryContextMenu'
 import { RemoveTitlesModal } from '../components/RemoveTitlesModal'
@@ -421,13 +421,23 @@ export function ShowDetailPage({ id }: { id: string }) {
       <Panel title="Release history">{show.recentEvents?.length ? show.recentEvents.map((event, index) => <div className="history-row" key={event.id ?? `${event.type}-${index}`}><span className="history-line" /><div><strong>{event.message}</strong><span>{formatEvidenceDate(event.createdAt)}</span></div><Badge tone={event.type.includes('replaced') ? 'purple' : event.type.includes('duplicate') || event.type.includes('conflict') ? 'red' : 'neutral'}>{event.type.replaceAll('.', ' ')}</Badge></div>) : <div className="history-empty">No show or episode events recorded yet.</div>}</Panel>
       <TorrentHistoryPanel items={show.torrentHistory} noun="show" />
     </div>
-    {searching && <InteractiveSearchDialog
-      searchKey={searching.id}
-      start={() => showsApi.startSeasonSearch(searching.id)}
-      scope="shows"
-      title={`${show.title}${show.year ? ` (${show.year})` : ''} · ${seasonName(searching)}`}
+    {searching && <SeasonDownloadWizard
+      show={{ title: show.title, year: show.year, poster: show.poster, overview: show.overview, tmdbId: show.tmdbId, folderCategory: show.folderCategory }}
+      season={{
+        id: searching.id,
+        label: seasonName(searching),
+        episodeCount: searching.episodeCount,
+        presentCount: searching.presentCount,
+        currentReleases: [...new Set(searching.episodes.flatMap((episode) => episode.media.filter((item) => item.exists && item.releaseName).map((item) => item.releaseName as string)))],
+      }}
       onClose={() => setSearching(null)}
-      onStarted={(text) => { setMessage(text); void load() }}
+      onComplete={(outcome) => {
+        setSearching(null)
+        setMessage(outcome.replaces
+          ? `Sent ${outcome.release} to ${outcome.clientName}. It replaces the season's current files once it is downloaded.`
+          : `Sent ${outcome.release} to ${outcome.clientName}.`)
+        void load()
+      }}
     />}
     {orderingOpen && <Modal title="Episode ordering" eyebrow={show.title.toUpperCase()} icon="list" onClose={() => setOrderingOpen(false)}>
       {orderings ? <div className="ordering-list">{orderings.map((option) => <button className={`ordering-option ${option.selected ? 'selected' : ''}`} key={option.id ?? 'default'} disabled={orderingBusy} onClick={() => void chooseOrdering(option)}><span className="ordering-copy"><strong>{option.name}</strong><span>{option.season_count} season{option.season_count === 1 ? '' : 's'} · {option.episode_count} episode{option.episode_count === 1 ? '' : 's'}{option.network ? ` · ${option.network}` : ''}</span>{option.description && <small>{option.description}</small>}</span><Badge tone={option.selected ? 'green' : 'neutral'}>{option.selected ? 'In use' : option.type_label}</Badge></button>)}<p className="cf-modal-note">If this show&rsquo;s seasons do not match your files, another ordering probably does. Switching renumbers the existing episodes rather than replacing them.</p></div>

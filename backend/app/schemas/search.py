@@ -134,6 +134,10 @@ class SearchResultDownloadRequest(BaseModel):
     #: file the movie has, download it as an upgrade of that file, so the old
     #: media is removed once the new one is in. Another edition is a plain grab.
     replace_same_edition: bool = False
+    #: For a season in the library: download a pack of exactly that season as an
+    #: upgrade of its current files, which are removed once every monitored
+    #: episode is in the new pack. Ignored when the season has no files yet.
+    replace_current_season: bool = False
 
 
 class SearchResultDownloadResponse(BaseModel):

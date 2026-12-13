@@ -450,6 +450,95 @@ function DuplicateCopiesResolver({ problem, movie, options, loading, onSaved, on
   </section>
 }
 
+type SeasonCopy = {
+  key: string
+  name: string
+  quality?: string
+  scope?: string
+  score?: number
+  size?: number
+  downloadedAt?: string
+  folder?: string
+  storageRoot?: string
+  episodes: number[]
+}
+
+/** The copies of a season's duplicated episodes: one per release, usually a season pack. */
+function seasonCopies(problem: Problem): SeasonCopy[] {
+  if (problem.code !== 'DUPLICATE_EPISODE_RELEASE' || problem.entityType !== 'season') return []
+  const copies = Array.isArray(problem.details?.copies) ? problem.details.copies.map(problemRecord) : []
+  return copies.map((copy) => ({
+    key: problemText(copy.key) ?? '',
+    name: problemText(copy.release_name) ?? 'Unnamed release',
+    quality: problemText(copy.quality),
+    scope: problemText(copy.release_scope),
+    score: typeof copy.custom_format_score === 'number' ? copy.custom_format_score : undefined,
+    size: typeof copy.size === 'number' ? copy.size : undefined,
+    downloadedAt: problemText(copy.downloaded_at),
+    folder: problemText(copy.folder),
+    storageRoot: problemText(copy.storage_root_name),
+    episodes: Array.isArray(copy.episode_numbers) ? copy.episode_numbers.filter((value): value is number => typeof value === 'number').sort((a, b) => a - b) : [],
+  })).filter((copy) => copy.key)
+}
+
+function episodeRange(numbers: number[]) {
+  const parts: string[] = []
+  for (let index = 0; index < numbers.length; index += 1) {
+    const start = numbers[index]
+    let end = start
+    while (numbers[index + 1] === end + 1) { end += 1; index += 1 }
+    parts.push(start === end ? `E${String(start).padStart(2, '0')}` : `E${String(start).padStart(2, '0')}–E${String(end).padStart(2, '0')}`)
+  }
+  return parts.join(', ')
+}
+
+const SCOPE_LABEL: Record<string, string> = { season_pack: 'Season pack', episode: 'Single episode', multi_episode: 'Multi-episode' }
+
+function SeasonCopiesResolver({ problem, loading, onKeep }: {
+  problem: Problem
+  loading: boolean
+  onKeep: (keep: SeasonCopy, others: SeasonCopy[]) => void
+}) {
+  const copies = seasonCopies(problem)
+  const [keepKey, setKeepKey] = useState('')
+  const keep = copies.find((copy) => copy.key === keepKey)
+  const scores = copies.map((copy) => copy.score)
+  const episodes = Array.isArray(problem.details?.episodes) ? problem.details.episodes.length : 0
+  return <section className="duplicate-copies">
+    <p className="duplicate-copies-intro">{episodes} episode{episodes === 1 ? '' : 's'} {episodes === 1 ? 'has' : 'have'} a file in more than one of these copies.</p>
+    <div className="duplicate-copies-list" role="radiogroup" aria-label="Copy to keep">{copies.map((copy, index) => {
+      const others = scores.filter((_, position) => position !== index).filter((value): value is number => value != null)
+      const diff = copy.score != null && others.length ? copy.score - Math.max(...others) : undefined
+      const selected = keepKey === copy.key
+      return <div className={`duplicate-copy ${selected ? 'selected' : ''}`} key={copy.key}>
+        <button type="button" className="duplicate-copy-pick" role="radio" aria-checked={selected} disabled={loading} onClick={() => setKeepKey(copy.key)}>
+          <span className="duplicate-copy-radio" aria-hidden="true" />
+          <span className="duplicate-copy-main">
+            <strong>{copy.name}</strong>
+            <span className="duplicate-copy-meta">{[
+              copy.scope ? SCOPE_LABEL[copy.scope] : undefined,
+              copy.quality,
+              copy.size ? formatBytes(copy.size) : undefined,
+              copy.downloadedAt ? `Downloaded ${formatAge(copy.downloadedAt)}` : 'Download date unknown',
+            ].filter(Boolean).join(' · ')}</span>
+            <span className="duplicate-copy-meta">Has {episodeRange(copy.episodes)}{copy.storageRoot ? ` · ${copy.storageRoot}` : ''}</span>
+            {copy.folder && <code>{copy.folder}</code>}
+          </span>
+          <span className="duplicate-copy-score">
+            <span>CF score</span>
+            <strong>{copy.score ?? '–'}</strong>
+            {diff != null && <em className={diff > 0 ? 'better' : diff < 0 ? 'worse' : ''}>{diff > 0 ? `+${diff}` : diff < 0 ? `−${Math.abs(diff)}` : 'Same'}</em>}
+          </span>
+        </button>
+      </div>
+    })}</div>
+    <div className="duplicate-copies-foot">
+      <p>Keeping a copy removes the others from qBittorrent and deletes their files. It is refused if that would leave an episode with no file.</p>
+      <Button variant="danger" disabled={loading || !keep} onClick={() => keep && onKeep(keep, copies.filter((copy) => copy.key !== keep.key))}>{keep ? `Keep this copy, delete ${copies.length > 2 ? 'the others' : 'the other'}` : 'Choose the copy to keep'}</Button>
+    </div>
+  </section>
+}
+
 function IdentityPicker({
   kind,
   matches,
@@ -687,6 +776,24 @@ export function ProblemsPage() {
     finally { setLoading(false) }
   }
 
+  const keepSeasonCopy = async (keep: SeasonCopy, others: SeasonCopy[]) => {
+    if (!current) return
+    if (!await confirm({
+      title: `Keep ${keep.name}?`,
+      body: <>Deleted from disk, with their torrents removed from qBittorrent:<ul>{others.map((copy) => <li key={copy.key}><strong>{copy.name}</strong>{copy.folder && <> · <code>{copy.folder}</code></>}</li>)}</ul></>,
+      confirmLabel: others.length === 1 ? 'Delete the other copy' : `Delete ${others.length} copies`,
+      tone: 'danger',
+    })) return
+    setLoading(true); setMessage('')
+    try {
+      const updated = await problemsApi.resolveProblem(current.id, 'keep_duplicate_copy', { copy_key: keep.key })
+      if (updated.status === 'open') await load(page, true)
+      else removeSolvedProblem(current)
+      setMessage(`Kept ${keep.name} and deleted ${others.length === 1 ? 'the other copy' : `${others.length} other copies`}.`)
+    } catch (reason) { setMessage(reason instanceof Error ? reason.message : 'Could not delete the other copy.') }
+    finally { setLoading(false) }
+  }
+
   const editionsSaved = async (resolved: boolean) => {
     if (!current) return
     if (resolved) removeSolvedProblem(current)
@@ -751,13 +858,14 @@ export function ProblemsPage() {
     : <Button variant="ghost" onClick={() => void adminAction('dismiss')}>Suppress</Button>}
   <Button variant="danger" onClick={() => void adminAction('delete')}>Delete</Button>
 </div></header><div className="problems-detail-body">{/* Its description is word for word the resolution guidance shown below. */}
-        {current.code !== 'DUPLICATE_EPISODE_RELEASE' && <div className="problems-lead"><p>{current.detail}</p></div>}
+        {!(current.code === 'DUPLICATE_EPISODE_RELEASE' && current.entityType !== 'season') && <div className="problems-lead"><p>{current.detail}</p></div>}
         {current.code === 'PLEX_IDENTITY_MISMATCH' && <PlexIdentityComparison problem={current} />}
-        {current.code === 'DUPLICATE_PHYSICAL_RELEASE' && duplicateMovie ? null : isMissingDownloads(current)
+        {(current.code === 'DUPLICATE_PHYSICAL_RELEASE' && duplicateMovie) || seasonCopies(current).length ? null : isMissingDownloads(current)
           ? <MissingDownloads problem={current} actionable={queueStatus === 'open'} loading={loading} onRemove={(torrents) => void removeMissingDownloads(torrents)} onRecheck={() => void recheckCurrent()} />
           : <ProblemKeyDetails problem={current} duplicateMovie={duplicateMovie} />}
         {queueStatus === 'open' && current.code === 'DUPLICATE_PHYSICAL_RELEASE' && duplicateMovie && <DuplicateCopiesResolver key={`${current.id}-${duplicateMovie.releasesDetail?.map((release) => `${release.id}:${release.editionOverrideActive}:${release.edition ?? ''}`).join('|')}`} problem={current} movie={duplicateMovie} options={editionOptions} loading={loading} onSaved={editionsSaved} onKeep={(keep, others) => void keepDuplicateCopy(keep, others)} />}
-        {queueStatus === 'open' && current.workflow === 'manual' && current.code !== 'DUPLICATE_PHYSICAL_RELEASE' && <div className="problems-resolution"><p>Delete the unwanted copy from your drive, then recheck. Medialogue will not delete media or choose a preferred copy for you.</p><Button variant="primary" icon="refresh" onClick={() => void recheckCurrent()} disabled={loading}>Recheck</Button></div>}
+        {queueStatus === 'open' && seasonCopies(current).length > 1 && <SeasonCopiesResolver key={current.id} problem={current} loading={loading} onKeep={(keep, others) => void keepSeasonCopy(keep, others)} />}
+        {queueStatus === 'open' && current.workflow === 'manual' && current.code !== 'DUPLICATE_PHYSICAL_RELEASE' && seasonCopies(current).length < 2 && <div className="problems-resolution"><p>Delete the unwanted copy from your drive, then recheck. Medialogue will not delete media or choose a preferred copy for you.</p><Button variant="primary" icon="refresh" onClick={() => void recheckCurrent()} disabled={loading}>Recheck</Button></div>}
         {queueStatus === 'open' && current.workflow === 'config' && !isMissingDownloads(current) && <div className="problems-resolution"><p>Correct the relevant media-folder or path-mapping configuration, then recheck this Problem.</p><Button variant="primary" icon="folder" onClick={() => navigate('/settings?tab=Media%20Folders')}>Open Media Folders</Button><Button variant="ghost" icon="refresh" onClick={() => void recheckCurrent()} disabled={loading}>Recheck</Button></div>}
         {queueStatus === 'open' && current.code === 'PLEX_IDENTITY_MISMATCH' && !editingPlexIdentity && <div className="problems-resolution"><p>Which system needs correcting?</p><Button variant="primary" icon="external" onClick={openPlex}>Medialogue is correct, open Plex</Button>{current.availableActions?.some((action) => action === 'confirm_movie_match' || action === 'confirm_show_match') && <Button variant="ghost" onClick={beginPlexIdentityChange}>Medialogue is wrong, change identity</Button>}<Button variant="ghost" icon="refresh" onClick={() => void recheckCurrent()} disabled={loading}>Recheck</Button></div>}
         {queueStatus === 'open' && current.code === 'AMBIGUOUS_REPLACEMENT_TARGET' && duplicateMovie && current.availableActions?.includes('choose_replacement_target') && <ReplacementTargetPicker key={current.id} problem={current} movie={duplicateMovie} loading={loading} onChoose={(releaseId) => void chooseReplacement(releaseId)} onRecheck={() => void recheckCurrent()} />}

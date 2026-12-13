@@ -535,10 +535,13 @@ async def _show_targets(
     today: date,
     replacement: bool = False,
     show_ids: set[UUID] | None = None,
+    monitored_only: bool = True,
+    airing_reasons: dict[UUID, str] | None = None,
 ) -> tuple[list[UpgradeTarget], int, int, set[str]]:
     if show_ids is not None and not show_ids:
         return [], 0, 0, set()
-    statement = select(Show).where(Show.monitored.is_(True) if not replacement else True)
+    monitored_only = monitored_only and not replacement
+    statement = select(Show).where(Show.monitored.is_(True) if monitored_only else True)
     if show_ids is not None:
         statement = statement.where(Show.id.in_(show_ids))
     shows = (await db.scalars(statement.order_by(Show.title, Show.id))).all()
@@ -551,7 +554,7 @@ async def _show_targets(
         seasons = (
             await db.scalars(
                 select(Season)
-                .where(Season.show_id == show.id, Season.monitored.is_(True) if not replacement else True)
+                .where(Season.show_id == show.id, Season.monitored.is_(True) if monitored_only else True)
                 .order_by(Season.season_number)
             )
         ).all()
@@ -559,8 +562,10 @@ async def _show_targets(
             episodes = (
                 await db.scalars(select(Episode).where(Episode.season_id == season.id).order_by(Episode.episode_number))
             ).all()
-            airing_ok, _ = _season_airing_eligible(season, list(episodes), today=today)
+            airing_ok, airing_reason = _season_airing_eligible(season, list(episodes), today=today)
             if not airing_ok:
+                if airing_reasons is not None and airing_reason:
+                    airing_reasons[season.id] = airing_reason
                 skipped_airing += 1
                 continue
             releases = (
@@ -1513,6 +1518,76 @@ async def manual_movie_upgrade(db: AsyncSession, movie: Movie, result: Any) -> U
         reasons = " ".join(_rejection_reasons(target, profile, picked))
         raise AppError("UPGRADE_RESULT_REJECTED", f"{reasons} It cannot replace {target.reference.release_name}. "
                        "Turn off Replace to download it beside the current release.", status_code=409)
+    stored = _stored_search_result(target=target, indexer=indexer, result=picked, scored=scored, profile=profile)
+    await _persist_candidate(db, target=target, candidate=scored, search_results=[stored], searched_at=utcnow())
+    row = await db.scalar(select(UpgradeCandidate).where(UpgradeCandidate.target_key == target.target_key))
+    assert row is not None
+    return row
+
+
+async def manual_season_upgrade(db: AsyncSession, season: Season, result: Any) -> UpgradeCandidate | None:
+    """Make a season pack picked in a season's interactive search replace its files.
+
+    The season-pack counterpart of ``manual_movie_upgrade``: the pick goes
+    through the Upgrade Media pipeline, which checks the pack covers every
+    monitored episode before it removes the season's current releases. None
+    when the season has no current release, so there is nothing to replace.
+    """
+
+    from email.utils import format_datetime
+
+    from app.core.errors import AppError
+    from app.services.integration_state import get_configured_indexer
+
+    show = await db.get(Show, season.show_id)
+    if show is None:
+        return None
+    current = await db.scalar(
+        select(ShowRelease.id)
+        .where(ShowRelease.season_id == season.id, ShowRelease.release_state == ReleaseState.CURRENT)
+        .limit(1)
+    )
+    if current is None:
+        return None
+    parsed = parse_release(result.title)
+    if parsed.identity.episodes or tuple(parsed.identity.seasons) != (season.season_number,):
+        raise AppError("NOT_A_SEASON_PACK", "Only a pack of exactly this season can replace it. "
+                       "Turn off Replace to download this release beside the current files.", status_code=409)
+    airing: dict[UUID, str] = {}
+    targets, _, _, read_only = await _show_targets(
+        db, today=utcnow().date(), show_ids={show.id}, monitored_only=False, airing_reasons=airing,
+    )
+    target = next((item for item in targets if item.target_key == f"show-season:{season.id}"), None)
+    if target is None:
+        if season.id in airing:
+            reason = airing[season.id].rstrip(".")
+            raise AppError("UPGRADE_TARGET_STALE", f"{reason}, so this season cannot be replaced yet. "
+                           "Turn off Replace to download the pack beside the current files.", status_code=409)
+        if read_only:
+            raise AppError("ROOT_READ_ONLY", "This season is in a read-only media folder, so it cannot be replaced. "
+                           "Turn off Replace to download the pack beside the current files.", status_code=409)
+        raise AppError("UPGRADE_TARGET_STALE", "The quality of a current file in this season is not known, so it cannot be replaced. "
+                       "Turn off Replace to download the pack beside the current files.", status_code=409)
+    indexer = await get_configured_indexer(db, result.indexer_id) if result.indexer_id else None
+    if indexer is None or not indexer.enabled or not indexer.api_key:
+        raise AppError("INDEXER_UNAVAILABLE", "The indexer configuration for this result no longer exists.", status_code=409)
+    profile, formats = await _evaluation_policy(db, media_type=MediaType.SHOWS, entity_id=show.id)
+    picked = TorznabSearchResult(
+        guid=result.guid,
+        title=result.title,
+        download_url=result.download_url,
+        size=result.size,
+        seeders=result.seeders,
+        leechers=result.leechers,
+        published=format_datetime(result.published_at) if result.published_at else None,
+        # Picked from this show's own search: the person vouches for the title.
+        tmdb_id=show.tmdb_id,
+    )
+    scored = _score_candidate(target=target, profile=profile, formats=formats, indexer=indexer, result=picked, manual=True)
+    if scored is None:
+        reasons = " ".join(_rejection_reasons(target, profile, picked))
+        raise AppError("UPGRADE_RESULT_REJECTED", f"{reasons} It cannot replace this season's files. "
+                       "Turn off Replace to download it beside them.", status_code=409)
     stored = _stored_search_result(target=target, indexer=indexer, result=picked, scored=scored, profile=profile)
     await _persist_candidate(db, target=target, candidate=scored, search_results=[stored], searched_at=utcnow())
     row = await db.scalar(select(UpgradeCandidate).where(UpgradeCandidate.target_key == target.target_key))

@@ -68,6 +68,7 @@
 .problems-resolution { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: 14px; }
 .problems-resolution p { flex-basis: 100%; margin: 0 0 2px; color: #acb2b8; font-size: var(--t-sm); line-height: 1.55; }
 .duplicate-copies { display: grid; gap: var(--s3); margin-top: var(--s4); }
+.duplicate-copies-intro { margin: 0; color: var(--muted); font-size: var(--t-sm); }
 .duplicate-copies-list { display: grid; gap: var(--s2); }
 .duplicate-copy { display: grid; border: 1px solid var(--line); border-radius: var(--r-lg); background: #24282f; transition: border-color .12s, background .12s; }
 .duplicate-copy.selected { border-color: var(--accent-line); background: var(--accent-soft); }

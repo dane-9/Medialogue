@@ -41,6 +41,7 @@ from app.schemas.shows import (
 from app.schemas.torrent_status import MediaTorrentStatusResponse
 from app.services.plex_discover import lookup_tmdb_ratings
 from app.services.events import scope_predicate, show_event_scope
+from app.services.libraries import title_category
 from app.services.shows import PLEX_STATE_PRIORITY, add_show_from_tmdb, resolve_show_resource, set_media_file_episode_mappings, show_plex_state, show_problem_count
 from app.services.jobs import create_job, publish_job_status
 from app.services.runtime_jobs import launch_runtime_job
@@ -269,6 +270,16 @@ async def _problem_counts(db: AsyncSession, show_ids: list[UUID]) -> dict[UUID, 
             .join(Episode, Episode.id == Problem.entity_id)
             .where(open_problem, Problem.entity_type == "episode", Episode.show_id.in_(show_ids))
             .group_by(Episode.show_id)
+        )
+    ).all():
+        counts[show_id] = counts.get(show_id, 0) + count
+    for show_id, count in (
+        await db.execute(
+            select(Season.show_id, func.count())
+            .select_from(Problem)
+            .join(Season, Season.id == Problem.entity_id)
+            .where(open_problem, Problem.entity_type == "season", Season.show_id.in_(show_ids))
+            .group_by(Season.show_id)
         )
     ).all():
         counts[show_id] = counts.get(show_id, 0) + count
@@ -711,6 +722,9 @@ async def _detail(db: AsyncSession, resource_id: str) -> ShowDetailResponse:
     conditions = [(Problem.entity_type == "show") & (Problem.entity_id == show.id)]
     if episode_ids:
         conditions.append((Problem.entity_type == "episode") & Problem.entity_id.in_(episode_ids))
+    season_ids = [season.id for season in show.seasons]
+    if season_ids:
+        conditions.append((Problem.entity_type == "season") & Problem.entity_id.in_(season_ids))
     if media_file_ids:
         conditions.append((Problem.entity_type == "media_file") & Problem.entity_id.in_(media_file_ids))
     problems = (await db.scalars(select(Problem).where(Problem.status == ProblemStatus.OPEN, or_(*conditions)))).all()
@@ -743,6 +757,7 @@ async def _detail(db: AsyncSession, resource_id: str) -> ShowDetailResponse:
             for problem in problems
         ],
         storage_roots=[{"id": str(root.id), "name": root.name, "path": root.resolved_root_path, "health": root.last_health} for root in roots],
+        folder_category=await title_category(db, show),
         last_observed_at=last_seen,
         torrent_history=await show_torrent_history(db, show.id),
         incoming_downloads=await _incoming_downloads(db, show),

@@ -445,11 +445,9 @@ async def download_search_result(
             f"{client.name} is not eligible for {result.media_type.value} downloads.",
             status_code=409,
         )
-    if (
-        payload.replace_same_edition
-        and result.selected_at is None
-        and result.target_entity_type == "movie"
-        and result.target_entity_id is not None
+    if result.selected_at is None and result.target_entity_id is not None and (
+        (payload.replace_same_edition and result.target_entity_type == "movie")
+        or (payload.replace_current_season and result.target_entity_type == "season")
     ):
         replaced = await _grab_as_upgrade(
             db, result, client.id, payload.category,
@@ -798,20 +796,26 @@ async def _grab_as_upgrade(
     torznab_factory,
     qbittorrent_client_factory,
 ) -> SearchResultDownloadResponse | None:
-    """Send a movie's picked release as an upgrade of its file of the same edition.
+    """Send a picked release as an upgrade of what it replaces.
 
-    It goes through the Upgrade Media pipeline, so the same checks apply and
-    the old media is removed once the new one is in. None when the movie has no
-    file of that edition: the caller grabs it as usual.
+    A movie's release replaces its file of the same edition; a season pack
+    replaces the season's current files. It goes through the Upgrade Media
+    pipeline, so the same checks apply and the old media is removed once the
+    new one is in. None when there is nothing to replace: the caller grabs it
+    as usual.
     """
 
-    from app.services.upgrade_candidates import manual_movie_upgrade
+    from app.services.upgrade_candidates import manual_movie_upgrade, manual_season_upgrade
     from app.services.upgrade_execution import submit_upgrade_candidate
 
-    movie = await db.get(Movie, result.target_entity_id)
-    if movie is None:
-        return None
-    candidate = await manual_movie_upgrade(db, movie, result)
+    movie: Movie | None = None
+    season: Season | None = None
+    if result.target_entity_type == "movie":
+        movie = await db.get(Movie, result.target_entity_id)
+        candidate = await manual_movie_upgrade(db, movie, result) if movie is not None else None
+    else:
+        season = await db.get(Season, result.target_entity_id)
+        candidate = await manual_season_upgrade(db, season, result) if season is not None else None
     if candidate is None:
         return None
     replaces = candidate.current_release_name
@@ -834,7 +838,8 @@ async def _grab_as_upgrade(
         client_name=row.selected_download_client_name or "",
         status="submitted",
         selected_at=row.submitted_at,
-        movie_id=movie.id,
+        movie_id=movie.id if movie is not None else None,
+        show_id=season.show_id if season is not None else None,
         category=row.selected_category,
         upgrade_candidate_id=row.id,
         replaces_release=replaces,

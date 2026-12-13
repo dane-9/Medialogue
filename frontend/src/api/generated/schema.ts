@@ -6818,6 +6818,11 @@ export interface components {
              */
             include_year_in_show_folder: boolean;
             /**
+             * Replace Current Season
+             * @default false
+             */
+            replace_current_season: boolean;
+            /**
              * Replace Same Edition
              * @default false
              */
@@ -7092,6 +7097,8 @@ export interface components {
             episodes_missing: number;
             /** Episodes Present */
             episodes_present: number;
+            /** Folder Category */
+            folder_category?: string | null;
             /**
              * Id
              * Format: uuid

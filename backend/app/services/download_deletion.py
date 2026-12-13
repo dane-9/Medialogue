@@ -350,7 +350,8 @@ async def _title_owns(db: AsyncSession, title: PlannedTitle, folder: str) -> boo
     return any(_inside(path, folder) or _inside(folder, path) for path in paths)
 
 
-async def _carry_out(db: AsyncSession, plan: DeletionPlan, *, library: str, client_factory, reason: str) -> DeletionPlan:
+async def _carry_out(db: AsyncSession, plan: DeletionPlan, *, library: str, client_factory, reason: str,
+                     keep_seasons: bool = False) -> DeletionPlan:
     if plan.blocked:
         raise AppError("DELETE_BLOCKED", " ".join(plan.blocked), status_code=409)
 
@@ -397,7 +398,7 @@ async def _carry_out(db: AsyncSession, plan: DeletionPlan, *, library: str, clie
             failures.append(f"{folder}: {exc.strerror or exc}")
 
     if library == FORGET and not failures:
-        await _forget(db, plan, reason=reason)
+        await _forget(db, plan, reason=reason, keep_seasons=keep_seasons)
     else:
         # A folder that could not be deleted may be partly there; keeping the
         # titles lets the next scan settle what is left.
@@ -514,8 +515,12 @@ async def _record_history(db: AsyncSession, plan: DeletionPlan, title: PlannedTi
     ))
 
 
-async def _forget(db: AsyncSession, plan: DeletionPlan, *, reason: str) -> None:
-    """Remove the titles from Medialogue, as far as this deletion reaches."""
+async def _forget(db: AsyncSession, plan: DeletionPlan, *, reason: str, keep_seasons: bool = False) -> None:
+    """Remove the titles from Medialogue, as far as this deletion reaches.
+
+    ``keep_seasons``: the releases go but their seasons stay wanted, as when
+    one of two copies of a season is deleted.
+    """
 
     for title in plan.titles:
         if title.kind == "show":
@@ -559,7 +564,7 @@ async def _forget(db: AsyncSession, plan: DeletionPlan, *, reason: str) -> None:
             await db.flush()
             for season_id in season_ids:
                 season = await db.get(Season, season_id)
-                if season is not None:
+                if season is not None and not keep_seasons:
                     # Seasons come from TMDB and would return; not wanting it
                     # is what keeps it gone.
                     season.monitored = False

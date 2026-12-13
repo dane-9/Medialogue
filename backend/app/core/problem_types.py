@@ -18,9 +18,9 @@ PROBLEM_PRESENTATIONS: dict[str, tuple[str, str, str]] = {
         "This movie has more than one copy of the same edition. Choose the copy to keep, or set their editions if they are different versions.",
     ),
     "DUPLICATE_EPISODE_RELEASE": (
-        "Multiple episode files",
-        "More than one file is attached to this episode",
-        "The episode maps to multiple files that still exist on disk. Choose the preferred file, remove the unwanted copy yourself, then recheck.",
+        "Multiple episode copies",
+        "Episodes in this season have more than one copy",
+        "Some episodes of this season have more than one file, usually from two season packs. Choose the copy to keep; the others are removed from qBittorrent and deleted.",
     ),
     "TORRENT_PATH_NOT_FOUND": (
         "Download unavailable",

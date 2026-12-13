@@ -54,6 +54,8 @@ def available_actions(problem: Problem) -> list[str]:
         return ["remove_torrents", *closing]
     if problem.entity_type == "movie" and reason == "DUPLICATE_PHYSICAL_RELEASE":
         return ["keep_duplicate_copy", *closing]
+    if problem.entity_type == "season" and reason == "DUPLICATE_EPISODE_RELEASE":
+        return ["keep_duplicate_copy", *closing]
     if problem.entity_type == "movie" and reason == "AMBIGUOUS_REPLACEMENT_TARGET":
         return ["choose_replacement_target", *closing]
     if problem.entity_type in {"media_directory", "movie"} and reason in MOVIE_MATCH_REASONS:
@@ -161,7 +163,10 @@ async def resolve_explicit_problem_action(
         return problem
 
     if action == "keep_duplicate_copy":
-        await _keep_duplicate_copy(db, problem, payload, qbittorrent_client_factory=qbittorrent_client_factory)
+        if problem.entity_type == "season":
+            await _keep_season_copy(db, problem, payload, qbittorrent_client_factory=qbittorrent_client_factory)
+        else:
+            await _keep_duplicate_copy(db, problem, payload, qbittorrent_client_factory=qbittorrent_client_factory)
         return problem
 
     if action == "remove_torrents":
@@ -235,6 +240,161 @@ async def _keep_duplicate_copy(
     await refresh_movie_duplicate_problem(db, movie.id)
     await db.refresh(problem)
     await _resolution_event(db, problem, f"Kept {keep.raw_release_name}; removed {len(drop)} other cop{'ies' if len(drop) != 1 else 'y'}.")
+
+
+async def _keep_season_copy(
+    db: AsyncSession,
+    problem: Problem,
+    payload: dict[str, Any],
+    *,
+    qbittorrent_client_factory: Callable[..., Any] | None,
+) -> None:
+    """Keep one copy of a season's duplicated episodes and delete the others.
+
+    A copy is a release, usually a season pack, and the whole of it goes: its
+    torrents leave qBittorrent first, then its folder (or its files, when they
+    share a folder with other media) is deleted, and the release is forgotten.
+    It is refused before anything is touched if that would leave an episode
+    with no file, or if the deletion would reach other media.
+    """
+
+    from sqlalchemy import or_
+
+    from app.integrations.qbittorrent import QBittorrentClient
+    from app.models.domain import (
+        Episode,
+        EpisodeMediaMap,
+        MediaFile,
+        Season,
+        Show,
+        ShowRelease,
+        ShowReleaseTorrent,
+        StorageRoot,
+        TorrentClientObservation,
+    )
+    from app.parser import parse_season_folder
+    from app.services.download_deletion import FORGET, DeletionPlan, PlannedTitle, _carry_out, _complete_plan, _inside
+    from app.services.shows import recheck_season_duplicate_problem
+
+    if problem.reason != "DUPLICATE_EPISODE_RELEASE" or problem.entity_id is None:
+        raise AppError("PROBLEM_ACTION_NOT_ALLOWED", "Only duplicate episode copies can be chosen between.", status_code=409)
+    copies = {str(item.get("key")): item for item in (problem.details or {}).get("copies") or []}
+    keep_key = str(payload.get("copy_key") or "")
+    if keep_key not in copies:
+        raise AppError("RELEASE_NOT_A_CANDIDATE", "Choose one of the copies listed on this Problem.", status_code=422)
+    season = await db.get(Season, problem.entity_id)
+    show = await db.get(Show, season.show_id) if season is not None else None
+    if season is None or show is None:
+        raise AppError("NOT_FOUND", "The season is no longer in the library.", status_code=404)
+    drop = [item for key, item in copies.items() if key != keep_key]
+    if not drop:
+        raise AppError("NOTHING_TO_REMOVE", "No other copy is left. Recheck the Problem.", status_code=409)
+    drop_release_ids = {UUID(str(item["show_release_id"])) for item in drop if item.get("show_release_id")}
+    drop_file_ids = {UUID(str(value)) for item in drop if not item.get("show_release_id") for value in item.get("media_file_ids") or []}
+
+    conditions = []
+    if drop_release_ids:
+        conditions.append(EpisodeMediaMap.show_release_id.in_(drop_release_ids))
+    if drop_file_ids:
+        conditions.append(MediaFile.id.in_(drop_file_ids))
+    rows = (await db.execute(
+        select(MediaFile, MediaDirectory, EpisodeMediaMap)
+        .join(EpisodeMediaMap, EpisodeMediaMap.media_file_id == MediaFile.id)
+        .join(MediaDirectory, MediaDirectory.id == MediaFile.media_directory_id)
+        .where(MediaFile.exists.is_(True), or_(*conditions))
+    )).all()
+    files: dict[UUID, tuple[MediaFile, MediaDirectory]] = {}
+    episode_ids: set[UUID] = set()
+    for media_file, directory, _mapping in rows:
+        files[media_file.id] = (media_file, directory)
+    if not files:
+        raise AppError("NOTHING_TO_REMOVE", "The other copies have no files left. Recheck the Problem.", status_code=409)
+    for mapping in (await db.scalars(select(EpisodeMediaMap).where(EpisodeMediaMap.media_file_id.in_(files)))).all():
+        episode_ids.add(mapping.episode_id)
+        if mapping.show_release_id is not None and mapping.show_release_id not in drop_release_ids:
+            raise AppError("DELETE_BLOCKED", f"{files[mapping.media_file_id][0].filename} also belongs to another release, so it cannot be deleted.", status_code=409)
+
+    # Every episode the deleted copies hold must keep a file of its own.
+    lost: list[str] = []
+    for episode in (await db.scalars(select(Episode).where(Episode.id.in_(episode_ids)).order_by(Episode.season_number, Episode.episode_number))).all():
+        kept = await db.scalar(
+            select(MediaFile.id)
+            .join(EpisodeMediaMap, EpisodeMediaMap.media_file_id == MediaFile.id)
+            .where(EpisodeMediaMap.episode_id == episode.id, MediaFile.exists.is_(True), MediaFile.id.not_in(files))
+            .limit(1)
+        )
+        if kept is None:
+            lost.append(f"S{episode.season_number:02d}E{episode.episode_number:02d}")
+    if lost:
+        raise AppError(
+            "DUPLICATE_KEEP_LOSES_EPISODES",
+            f"The other copy also has {', '.join(lost)}, which the copy you chose does not, so deleting it would leave "
+            f"{'those episodes' if len(lost) != 1 else 'that episode'} with no file. Keep the other copy, or delete files yourself and recheck.",
+            status_code=409,
+        )
+
+    # A copy whose files sit in a folder of their own goes as that folder,
+    # sidecars and all. Files that share a folder with other media go alone.
+    by_folder: dict[str, list[UUID]] = {}
+    for media_file_id, (media_file, directory) in files.items():
+        by_folder.setdefault(str(Path(directory.resolved_path, media_file.relative_path).parent), []).append(media_file_id)
+    roots = (await db.scalars(select(StorageRoot))).all()
+    targets: list[str] = []
+    for folder, ids in by_folder.items():
+        own_folder = (
+            parse_season_folder(Path(folder).name) is None
+            and not any(Path(folder) == Path(directory.resolved_path) for _file, directory in files.values())
+            and not any(_inside(root.resolved_root_path, folder) for root in roots)
+        )
+        if own_folder:
+            neighbours = (await db.execute(
+                select(MediaFile, MediaDirectory)
+                .join(MediaDirectory, MediaDirectory.id == MediaFile.media_directory_id)
+                .where(
+                    MediaFile.exists.is_(True),
+                    MediaFile.id.not_in(files),
+                    or_(MediaFile.media_directory_id.in_({directory.id for _file, directory in files.values()}),
+                        MediaDirectory.resolved_path.startswith(folder)),
+                )
+            )).all()
+            own_folder = not any(_inside(str(Path(item_dir.resolved_path, item.relative_path)), folder) for item, item_dir in neighbours)
+        if own_folder:
+            targets.append(folder)
+        else:
+            targets.extend(str(Path(files[media_file_id][1].resolved_path, files[media_file_id][0].relative_path)) for media_file_id in ids)
+
+    chosen: set[UUID] = set()
+    if drop_release_ids:
+        linked = (await db.execute(
+            select(TorrentClientObservation.id, ShowReleaseTorrent.torrent_id)
+            .join(ShowReleaseTorrent, ShowReleaseTorrent.torrent_id == TorrentClientObservation.torrent_id)
+            .where(ShowReleaseTorrent.show_release_id.in_(drop_release_ids), TorrentClientObservation.is_present.is_(True))
+        )).all()
+        chosen = {observation_id for observation_id, _torrent_id in linked}
+        shared = await db.scalar(
+            select(ShowRelease.raw_release_name)
+            .join(ShowReleaseTorrent, ShowReleaseTorrent.show_release_id == ShowRelease.id)
+            .where(
+                ShowReleaseTorrent.torrent_id.in_({torrent_id for _observation_id, torrent_id in linked}),
+                ShowRelease.id.not_in(drop_release_ids),
+                ShowRelease.release_state == ReleaseState.CURRENT,
+            )
+            .limit(1)
+        )
+        if shared is not None:
+            raise AppError("DELETE_BLOCKED", f"A torrent of the other copy also seeds {shared}, so it cannot be removed.", status_code=409)
+
+    plan = DeletionPlan(titles=[PlannedTitle("show", show.id, show.title, show.year, [season.season_number])])
+    plan.show_release_ids = drop_release_ids
+    plan = await _complete_plan(db, plan, targets, chosen)
+    if plan.blocked:
+        raise AppError("DELETE_BLOCKED", " ".join(plan.blocked), status_code=409)
+    keep_name = copies[keep_key].get("release_name") or "the chosen copy"
+    await _carry_out(db, plan, library=FORGET, client_factory=qbittorrent_client_factory or QBittorrentClient,
+                     reason="Duplicate copy removed", keep_seasons=True)
+    await recheck_season_duplicate_problem(db, season.id)
+    await db.refresh(problem)
+    await _resolution_event(db, problem, f"Kept {keep_name}; removed {len(drop)} other cop{'ies' if len(drop) != 1 else 'y'}.")
 
 
 async def _remove_missing_torrents(

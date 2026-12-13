@@ -361,6 +361,8 @@ export interface Show {
   torrentHistory?: TorrentArchiveItem[]
   recentEvents?: MovieEvent[]
   problems?: ReconciliationEvidence[]
+  /** The category of the show's media folder, the default for a season download. */
+  folderCategory?: string
   storageRoots?: Array<{ id: string; name: string; path: string; health?: 'available' | 'unavailable' | 'unknown' }>
   lastObservedAt?: string
   torrentStatus: MediaTorrentStatus

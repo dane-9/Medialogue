@@ -299,7 +299,11 @@ async def _prepare_show_release(
     return release
 
 
-async def _refresh_episode_duplicate_problem(db: AsyncSession, episode: Episode) -> None:
+async def _episode_duplicate_evidence(
+    db: AsyncSession, episode: Episode
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Every file mapped to ``episode``, and those of them verified on disk at distinct paths."""
+
     rows = (
         await db.execute(
             select(EpisodeMediaMap, MediaFile, MediaDirectory, ShowRelease, StorageRoot.name)
@@ -343,64 +347,179 @@ async def _refresh_episode_duplicate_problem(db: AsyncSession, episode: Episode)
         if physically_present:
             verified_by_path.setdefault(canonical_path, item)
 
-    verified = list(verified_by_path.values())
-    if len(verified) > 1:
-        existing_problem = await db.scalar(
-            select(Problem).where(
-                Problem.reason == "DUPLICATE_EPISODE_RELEASE",
-                Problem.entity_type == "episode",
-                Problem.entity_id == episode.id,
-                Problem.status == ProblemStatus.OPEN,
-            )
+    return evidence, list(verified_by_path.values())
+
+
+DUPLICATE_EPISODES = "DUPLICATE_EPISODE_RELEASE"
+
+
+async def _season_duplicate_problem(db: AsyncSession, season_id: UUID) -> Problem | None:
+    """The season's duplicate Problem that still carries live evidence: open, or suppressed."""
+
+    return await db.scalar(
+        select(Problem)
+        .where(
+            Problem.reason == DUPLICATE_EPISODES,
+            Problem.entity_type == "season",
+            Problem.entity_id == season_id,
+            Problem.status.in_([ProblemStatus.OPEN, ProblemStatus.DISMISSED]),
         )
-        preferred_id = str((existing_problem.details or {}).get("preferred_media_file_id") or "") if existing_problem else ""
-        verified_ids = {item["media_file_id"] for item in verified}
-        details: dict[str, Any] = {
-            "media_file_ids": [item["media_file_id"] for item in verified],
-            "media_files": evidence,
-            "verified_physical_file_count": len(verified),
-        }
-        if preferred_id in verified_ids:
-            details["preferred_media_file_id"] = preferred_id
-        await open_problem(
-            db,
-            reason="DUPLICATE_EPISODE_RELEASE",
-            entity_type="episode",
-            entity_id=episode.id,
-            message=f"S{episode.season_number:02d}E{episode.episode_number:02d} has multiple physical media files.",
-            details=details,
-            severity=Severity.WARNING,
-        )
-    else:
-        await resolve_problem(db, "DUPLICATE_EPISODE_RELEASE", "episode", episode.id)
+        .order_by((Problem.status == ProblemStatus.OPEN).desc(), Problem.created_at.desc())
+        .limit(1)
+    )
 
 
-async def recheck_episode_duplicate_problem(db: AsyncSession, episode_id: UUID) -> bool:
-    """Recheck a duplicate warning against the filesystem immediately.
+async def _release_downloads(db: AsyncSession, release_ids: set[UUID]) -> dict[UUID, tuple[datetime | None, int | None]]:
+    """When each release's download finished, and its size, from its latest torrent."""
 
-    A catalogue scan is not required for this check because every candidate's
-    last observed path is already stored. This is especially important during
-    the missing-file grace period: deleting the losing file should clear the
-    warning without waiting for its catalogue row to age out.
+    from app.models.domain import ShowReleaseTorrent, Torrent
+
+    if not release_ids:
+        return {}
+    rows = (await db.execute(
+        select(ShowReleaseTorrent.show_release_id, Torrent.completed_at, Torrent.total_size)
+        .join(Torrent, Torrent.id == ShowReleaseTorrent.torrent_id)
+        .where(ShowReleaseTorrent.show_release_id.in_(release_ids))
+    )).all()
+    found: dict[UUID, tuple[datetime | None, int | None]] = {}
+    for release_id, completed_at, size in rows:
+        current = found.get(release_id)
+        if current is None or (completed_at is not None and (current[0] is None or completed_at > current[0])):
+            found[release_id] = (completed_at, size)
+    return found
+
+
+async def _season_duplicate_details(db: AsyncSession, episodes: list[dict[str, Any]]) -> dict[str, Any]:
+    """The season Problem's details: its duplicated episodes, and the copies to choose between.
+
+    A copy is one release (usually a season pack) with its files for the
+    duplicated episodes; a file without a release is a copy of its own.
     """
 
-    episode = await db.get(Episode, episode_id)
-    if episode is None:
-        await resolve_problem(db, "DUPLICATE_EPISODE_RELEASE", "episode", episode_id)
-    else:
+    episodes = sorted(episodes, key=lambda item: int(item.get("episode_number") or 0))
+    copies: dict[str, dict[str, Any]] = {}
+    for entry in episodes:
+        for item in entry.get("media_files") or []:
+            if not item.get("physical_exists"):
+                continue
+            release_id = item.get("show_release_id")
+            key = str(release_id) if release_id else f"file:{item['media_file_id']}"
+            copy = copies.setdefault(key, {
+                "key": key,
+                "show_release_id": release_id,
+                "release_name": item.get("release_name") or item.get("filename"),
+                "storage_root_name": item.get("storage_root_name"),
+                "episode_numbers": [],
+                "media_file_ids": [],
+                "paths": [],
+            })
+            if entry["episode_number"] not in copy["episode_numbers"]:
+                copy["episode_numbers"].append(entry["episode_number"])
+            if item["media_file_id"] not in copy["media_file_ids"]:
+                copy["media_file_ids"].append(item["media_file_id"])
+                copy["paths"].append(item["path"])
+    release_ids = {UUID(str(copy["show_release_id"])) for copy in copies.values() if copy["show_release_id"]}
+    releases = {
+        release.id: release
+        for release in (await db.scalars(
+            select(ShowRelease).options(selectinload(ShowRelease.quality_definition)).where(ShowRelease.id.in_(release_ids))
+        )).all()
+    } if release_ids else {}
+    downloads = await _release_downloads(db, release_ids)
+    for copy in copies.values():
+        release = releases.get(UUID(str(copy["show_release_id"]))) if copy["show_release_id"] else None
+        downloaded_at, size = downloads.get(release.id, (None, None)) if release is not None else (None, None)
+        copy["custom_format_score"] = release.current_custom_format_score if release is not None else None
+        copy["quality"] = release.quality_definition.name if release is not None and release.quality_definition else None
+        copy["release_scope"] = release.release_scope.value if release is not None and release.release_scope else None
+        copy["downloaded_at"] = downloaded_at.isoformat() if downloaded_at else None
+        copy["size"] = size
+        copy["folder"] = str(Path(copy["paths"][0]).parent) if copy["paths"] else None
+    media_files = [item for entry in episodes for item in entry.get("media_files") or []]
+    return {
+        "episodes": episodes,
+        "copies": sorted(copies.values(), key=lambda item: (-len(item["episode_numbers"]), str(item["release_name"] or ""))),
+        "media_files": media_files,
+        "media_file_ids": [item["media_file_id"] for item in media_files if item.get("physical_exists")],
+        "verified_physical_file_count": sum(1 for item in media_files if item.get("physical_exists")),
+    }
+
+
+async def _refresh_episode_duplicate_problem(db: AsyncSession, episode: Episode) -> None:
+    """Record whether ``episode`` has more than one file, on its season's one duplicate Problem."""
+
+    evidence, verified = await _episode_duplicate_evidence(db, episode)
+    # Duplicates used to be one Problem per episode; the season's replaces them.
+    await resolve_problem(db, DUPLICATE_EPISODES, "episode", episode.id)
+    existing = await _season_duplicate_problem(db, episode.season_id)
+    episodes = [
+        entry for entry in ((existing.details or {}).get("episodes") or [] if existing is not None else [])
+        if entry.get("episode_id") != str(episode.id)
+    ]
+    if len(verified) > 1:
+        verified_ids = {item["media_file_id"] for item in verified}
+        episodes.append({
+            "episode_id": str(episode.id),
+            "season_number": episode.season_number,
+            "episode_number": episode.episode_number,
+            "label": f"S{episode.season_number:02d}E{episode.episode_number:02d}",
+            "media_files": [item for item in evidence if item["media_file_id"] in verified_ids or not item["physical_exists"]],
+        })
+    if not episodes:
+        await resolve_problem(db, DUPLICATE_EPISODES, "season", episode.season_id)
+        return
+    if existing is None and len(verified) <= 1:
+        return
+    count = len(episodes)
+    season_name = "Specials" if episode.season_number == 0 else f"Season {episode.season_number}"
+    await open_problem(
+        db,
+        reason=DUPLICATE_EPISODES,
+        entity_type="season",
+        entity_id=episode.season_id,
+        message=f"{count} episode{'s' if count != 1 else ''} of {season_name} {'have' if count != 1 else 'has'} more than one file.",
+        details=await _season_duplicate_details(db, episodes),
+        severity=Severity.WARNING,
+    )
+
+
+async def recheck_season_duplicate_problem(db: AsyncSession, season_id: UUID) -> bool:
+    """Recheck a season's duplicates against the filesystem now; True when none are left.
+
+    A catalogue scan is not required because every file's last observed path
+    is already stored. This matters during the missing-file grace period:
+    deleting the unwanted copy should clear the Problem without waiting for its
+    catalogue row to age out.
+    """
+
+    episodes = (await db.scalars(select(Episode).where(Episode.season_id == season_id))).all()
+    if not episodes:
+        await resolve_problem(db, DUPLICATE_EPISODES, "season", season_id)
+    for episode in episodes:
         await _refresh_episode_duplicate_problem(db, episode)
     await db.flush()
     remaining = await db.scalar(
         select(func.count())
         .select_from(Problem)
         .where(
-            Problem.reason == "DUPLICATE_EPISODE_RELEASE",
-            Problem.entity_type == "episode",
-            Problem.entity_id == episode_id,
+            Problem.reason == DUPLICATE_EPISODES,
+            Problem.entity_type == "season",
+            Problem.entity_id == season_id,
             Problem.status == ProblemStatus.OPEN,
         )
     )
     return not bool(remaining)
+
+
+async def recheck_episode_duplicate_problem(db: AsyncSession, episode_id: UUID) -> bool:
+    """Recheck an older per-episode duplicate Problem: it moves to its season's Problem."""
+
+    episode = await db.get(Episode, episode_id)
+    if episode is None:
+        await resolve_problem(db, DUPLICATE_EPISODES, "episode", episode_id)
+        await db.flush()
+        return True
+    return await recheck_season_duplicate_problem(db, episode.season_id)
 
 
 async def _refresh_episode_presence(db: AsyncSession, episode: Episode, *, emit_event: bool = True) -> None:
@@ -1204,6 +1323,7 @@ async def show_problem_count(db: AsyncSession, show_id: UUID) -> int:
                 (
                     ((Problem.entity_type == "show") & (Problem.entity_id == show_id))
                     | ((Problem.entity_type == "episode") & Problem.entity_id.in_(episode_ids))
+                    | ((Problem.entity_type == "season") & Problem.entity_id.in_(select(Season.id).where(Season.show_id == show_id)))
                     | ((Problem.entity_type == "media_file") & Problem.entity_id.in_(media_file_ids))
                 ),
             )

@@ -17,6 +17,7 @@ from app.db.session import get_db
 from app.models.auth import AdminUser
 from app.models.domain import (
     Episode,
+    Season,
     EpisodeMediaMap,
     Job,
     JobStatus,
@@ -51,7 +52,7 @@ from app.services.plex import get_plex_configuration, recheck_movie_plex, rechec
 from app.services.problem_resolution import available_actions, resolve_explicit_problem_action, run_confirmed_show_reconciliation
 from app.services.qbittorrent import poll_download_client
 from app.services.runtime_jobs import launch_runtime_job
-from app.services.shows import recheck_episode_duplicate_problem
+from app.services.shows import recheck_episode_duplicate_problem, recheck_season_duplicate_problem
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +119,16 @@ async def _problem_root_ids(db: AsyncSession, problem: Problem) -> set[UUID]:
             )).all()
         )
         return release_roots | episode_roots
+    if problem.entity_type == "season":
+        return set(
+            (await db.scalars(
+                select(MediaDirectory.storage_root_id)
+                .join(MediaFile, MediaFile.media_directory_id == MediaDirectory.id)
+                .join(EpisodeMediaMap, EpisodeMediaMap.media_file_id == MediaFile.id)
+                .join(Episode, Episode.id == EpisodeMediaMap.episode_id)
+                .where(Episode.season_id == problem.entity_id, MediaDirectory.storage_root_id.is_not(None))
+            )).all()
+        )
     if problem.entity_type == "episode":
         return set(
             (await db.scalars(
@@ -128,6 +139,12 @@ async def _problem_root_ids(db: AsyncSession, problem: Problem) -> set[UUID]:
             )).all()
         )
     return set()
+
+
+async def _recheck_episode_duplicates(db: AsyncSession, problem: Problem) -> bool:
+    if problem.entity_type == "season":
+        return await recheck_season_duplicate_problem(db, problem.entity_id)
+    return await recheck_episode_duplicate_problem(db, problem.entity_id)
 
 
 async def _problem_download_client_ids(db: AsyncSession, problem: Problem) -> set[UUID]:
@@ -262,12 +279,12 @@ async def run_problem_recheck(
             )
             duplicate_handled = (
                 problem.reason == "DUPLICATE_EPISODE_RELEASE"
-                and problem.entity_type == "episode"
+                and problem.entity_type in {"episode", "season"}
                 and problem.entity_id is not None
             )
             duplicate_cleared = False
             if duplicate_handled:
-                duplicate_cleared = await recheck_episode_duplicate_problem(db, problem.entity_id)
+                duplicate_cleared = await _recheck_episode_duplicates(db, problem)
             direct_recheck = plex_handled or (duplicate_handled and duplicate_cleared)
             root_ids = set() if direct_recheck else await _problem_root_ids(db, problem)
             download_client_ids = await _problem_download_client_ids(db, problem)
@@ -344,7 +361,7 @@ async def run_problem_recheck(
                     publish_job_status(job)
 
             if duplicate_handled and problem.entity_id is not None:
-                duplicate_cleared = await recheck_episode_duplicate_problem(db, problem.entity_id)
+                duplicate_cleared = await _recheck_episode_duplicates(db, problem)
 
             refreshed = await db.get(Problem, problem_id)
             if refreshed is not None:
@@ -449,6 +466,13 @@ async def _problem_tmdb_ids(db: AsyncSession, problems: list[Problem]) -> dict[t
             if tmdb_id:
                 ids[("episode", row_id)] = int(tmdb_id)
 
+    season_ids = by_type.get("season", set())
+    if season_ids:
+        rows = (await db.execute(select(Season.id, Show.tmdb_id).join(Show, Show.id == Season.show_id).where(Season.id.in_(season_ids)))).all()
+        for row_id, tmdb_id in rows:
+            if tmdb_id:
+                ids[("season", row_id)] = int(tmdb_id)
+
     return ids
 
 
@@ -483,6 +507,13 @@ async def _problem_posters(db: AsyncSession, problems: list[Problem]) -> dict[tu
         for episode_id, poster_ref in rows:
             if poster_ref:
                 posters[("episode", episode_id)] = poster_ref
+
+    season_ids = by_type.get("season", set())
+    if season_ids:
+        rows = (await db.execute(select(Season.id, Show.poster_ref).join(Show, Show.id == Season.show_id).where(Season.id.in_(season_ids)))).all()
+        for season_id, poster_ref in rows:
+            if poster_ref:
+                posters[("season", season_id)] = poster_ref
 
     # A directory's artwork is its title's, reached through the release it is
     # attached to. Identity Problems are raised against the directory, so
@@ -553,6 +584,12 @@ async def _problem_subjects(db: AsyncSession, problems: list[Problem]) -> dict[t
         rows = (await db.execute(select(Episode, Show).join(Show, Show.id == Episode.show_id).where(Episode.id.in_(episode_ids)))).all()
         for episode, show in rows:
             subjects[("episode", episode.id)] = f"{show.title} S{episode.season_number:02d}E{episode.episode_number:02d}"
+
+    season_ids = by_type.get("season", set())
+    if season_ids:
+        rows = (await db.execute(select(Season, Show).join(Show, Show.id == Season.show_id).where(Season.id.in_(season_ids)))).all()
+        for season, show in rows:
+            subjects[("season", season.id)] = f"{show.title} · {'Specials' if season.season_number == 0 else f'Season {season.season_number}'}"
 
     movie_release_ids = by_type.get("movie_release", set())
     if movie_release_ids:
