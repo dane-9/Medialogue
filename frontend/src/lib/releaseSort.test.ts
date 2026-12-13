@@ -72,13 +72,13 @@ describe('quality outranks Custom Format score', () => {
 })
 
 describe('default interactive-search order', () => {
-  it('opens with the highest Custom Format score first regardless of quality tier', () => {
+  it('opens in the quality profile order, not by Custom Format score', () => {
     const list = [
-      release({ id: 'remux', qualityPreference: REMUX, customFormatScore: 10 }),
       release({ id: 'webdl', qualityPreference: WEBDL, customFormatScore: 900 }),
+      release({ id: 'remux', qualityPreference: REMUX, customFormatScore: 10 }),
     ]
-    expect(DEFAULT_SORT).toBe('score')
-    expect(ids(asOpened(list))).toEqual(['webdl', 'remux'])
+    expect(DEFAULT_SORT).toBe('rank')
+    expect(ids(asOpened(list))).toEqual(['remux', 'webdl'])
   })
 })
 
