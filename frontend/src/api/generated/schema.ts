@@ -14161,7 +14161,9 @@ export interface operations {
     search_upgrade_candidates_api_v1_upgrade_candidates_search_post: {
         parameters: {
             query?: {
+                /** @description The movie's resource id: its TMDB id, or its internal id. */
                 movie_id?: string | null;
+                /** @description The show's resource id: its TMDB id, or its internal id. */
                 show_id?: string | null;
             };
             header?: never;

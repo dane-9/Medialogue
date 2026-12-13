@@ -13,6 +13,7 @@ from sqlalchemy import JSON, case, func, select, type_coerce
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer, load_only
 
+from app.services.shows import resolve_show_resource
 from app.api import downloads as downloads_api
 from app.api import indexers as indexers_api
 from app.api.dependencies import require_admin, require_csrf
@@ -811,21 +812,40 @@ async def count_upgrade_candidates(
     return UpgradeCandidateCount(count=count, read_only_roots=read_only)
 
 
+async def _movie_by_resource(db: AsyncSession, resource_id: str) -> Movie | None:
+    value = resource_id.strip()
+    if value.isdigit():
+        return await db.scalar(select(Movie).where(Movie.tmdb_id == int(value)))
+    try:
+        return await db.get(Movie, UUID(value))
+    except ValueError:
+        return None
+
+
 @router.post("/upgrade-candidates/search", response_model=UpgradeSearchResponse, status_code=status.HTTP_202_ACCEPTED)
 async def search_upgrade_candidates(
     _: object = Depends(require_csrf),
     db: AsyncSession = Depends(get_db),
-    movie_id: UUID | None = Query(default=None),
-    show_id: UUID | None = Query(default=None),
+    movie: str | None = Query(default=None, alias="movie_id", description="The movie's resource id: its TMDB id, or its internal id."),
+    show: str | None = Query(default=None, alias="show_id", description="The show's resource id: its TMDB id, or its internal id."),
     client_factory=Depends(indexers_api.get_torznab_client_factory),
 ) -> UpgradeSearchResponse:
-    if movie_id is not None and show_id is not None:
+    if movie is not None and show is not None:
         raise AppError("INVALID_UPGRADE_TARGET", "Choose either a Movie or a Show to check for upgrades, not both.", status_code=422)
-    if movie_id is not None or show_id is not None:
-        if movie_id is not None and await db.get(Movie, movie_id) is None:
+    # The library pages address titles by TMDB id, so either id is accepted.
+    movie_id: UUID | None = None
+    show_id: UUID | None = None
+    if movie is not None:
+        found = await _movie_by_resource(db, movie)
+        if found is None:
             raise AppError("MOVIE_NOT_FOUND", "Movie was not found.", status_code=404)
-        if show_id is not None and await db.get(Show, show_id) is None:
+        movie_id = found.id
+    if show is not None:
+        found_show = await resolve_show_resource(db, show.strip())
+        if found_show is None:
             raise AppError("SHOW_NOT_FOUND", "Show was not found.", status_code=404)
+        show_id = found_show.id
+    if movie_id is not None or show_id is not None:
         target = {"movie_id": str(movie_id)} if movie_id is not None else {"show_id": str(show_id)}
         job = await create_job(
             db,

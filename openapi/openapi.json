@@ -24014,36 +24014,38 @@
         "operationId": "search_upgrade_candidates_api_v1_upgrade_candidates_search_post",
         "parameters": [
           {
+            "description": "The movie's resource id: its TMDB id, or its internal id.",
             "in": "query",
             "name": "movie_id",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "format": "uuid",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "The movie's resource id: its TMDB id, or its internal id.",
               "title": "Movie Id"
             }
           },
           {
+            "description": "The show's resource id: its TMDB id, or its internal id.",
             "in": "query",
             "name": "show_id",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "format": "uuid",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "The show's resource id: its TMDB id, or its internal id.",
               "title": "Show Id"
             }
           }
