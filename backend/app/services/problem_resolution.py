@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 from app.core.errors import AppError
 from app.integrations.filesystem import FilesystemObserver
 from app.models.domain import (
+    MediaType,
     IdentityState,
     JobStatus,
     MediaDirectory,
@@ -542,8 +543,12 @@ async def _confirm_movie_match(
         tmdb_id = int(payload["tmdb_id"])
     except (KeyError, TypeError, ValueError) as exc:
         raise AppError("TMDB_ID_REQUIRED", "confirm_movie_match requires tmdb_id.", status_code=422) from exc
-    metadata = await _tmdb_movie(db, tmdb_id, tmdb_client_factory)
     movie = await db.scalar(select(Movie).where(Movie.tmdb_id == tmdb_id))
+    if movie is None:
+        from app.services.title_blocklist import ensure_title_allowed
+
+        await ensure_title_allowed(db, MediaType.MOVIES, tmdb_id)
+    metadata = await _tmdb_movie(db, tmdb_id, tmdb_client_factory)
 
     if problem.entity_type == "movie":
         target = await db.get(Movie, problem.entity_id) if problem.entity_id else None
@@ -601,6 +606,10 @@ async def _confirm_show_match(
     except (KeyError, TypeError, ValueError) as exc:
         raise AppError("TMDB_ID_REQUIRED", "confirm_show_match requires tmdb_id.", status_code=422) from exc
     show = await db.scalar(select(Show).where(Show.tmdb_id == tmdb_id))
+    if show is None:
+        from app.services.title_blocklist import ensure_title_allowed
+
+        await ensure_title_allowed(db, MediaType.SHOWS, tmdb_id)
     directory_id: UUID | None = None
 
     if problem.entity_type == "show":

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { libraryApi, type LibraryRemoveMode } from '../api/modules/library'
 import { ApiError } from '../api/transport'
 import { Modal } from './Modal'
-import { Button } from './ui'
+import { Button, Input } from './ui'
 import { Icon } from './Icon'
 
 type Plan = Awaited<ReturnType<typeof libraryApi.removePlan>>
@@ -14,9 +14,11 @@ const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ?
 
 /** Confirm removing movies or shows: every title, folder and torrent that goes
  *  is listed before anything is touched. */
-export function RemoveTitlesModal({ kind, ids, onClose, onDone }: {
+export function RemoveTitlesModal({ kind, ids, blocklist: blocklistAtStart = false, onClose, onDone }: {
   kind: 'movie' | 'show'
   ids: string[]
+  /** Opened as "Add to Blocklist": the Blocklist option starts ticked. */
+  blocklist?: boolean
   onClose: () => void
   onDone: (message: string, tone?: 'ok' | 'error') => void
 }) {
@@ -25,6 +27,8 @@ export function RemoveTitlesModal({ kind, ids, onClose, onDone }: {
   const [mode, setMode] = useState<LibraryRemoveMode>('forget')
   const [acknowledged, setAcknowledged] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [blocklist, setBlocklist] = useState(blocklistAtStart)
+  const [reason, setReason] = useState('')
   const titles = kind === 'movie' ? { movieIds: ids } : { showIds: ids }
 
   useEffect(() => {
@@ -45,12 +49,14 @@ export function RemoveTitlesModal({ kind, ids, onClose, onDone }: {
   const run = async () => {
     setBusy(true); setError('')
     try {
-      const done = await libraryApi.remove(titles, mode)
+      const blocking = blocklist && mode !== 'replace'
+      const done = blocking ? await libraryApi.remove(titles, mode, { reason }) : await libraryApi.remove(titles, mode)
       const removed = plural(done.titles.length, kind)
-      onDone(mode === 'keep_files'
+      const blocked = blocking ? ` ${done.titles.length === 1 ? 'It is' : 'They are'} on the Blocklist, so ${done.titles.length === 1 ? 'it is' : 'they are'} never added back.` : ''
+      onDone((mode === 'keep_files'
         ? `Removed ${removed} from Medialogue. The files were kept, and scans skip ${done.folders.length === 1 ? 'that folder' : 'those folders'}.`
         : `Deleted ${plural(done.folders.length, 'folder')} and removed ${plural(done.torrents.length, 'torrent')}. `
-          + (mode === 'replace' ? `${done.titles.length === 1 ? 'It is' : 'They are'} listed in Replace Media as Missing.` : `Removed ${removed} from Medialogue.`))
+          + (mode === 'replace' ? `${done.titles.length === 1 ? 'It is' : 'They are'} listed in Replace Media as Missing.` : `Removed ${removed} from Medialogue.`)) + blocked)
     } catch (reason) {
       // The torrents are already gone and the library was updated; only some
       // files stayed. Retrying cannot help, so finish and say what is left.
@@ -69,7 +75,7 @@ export function RemoveTitlesModal({ kind, ids, onClose, onDone }: {
     </button>
 
   return <Modal
-    title={`Remove ${count === 1 && plan ? plan.titles[0].title : noun}?`}
+    title={`${blocklistAtStart ? 'Blocklist' : 'Remove'} ${count === 1 && plan ? plan.titles[0].title : noun}?`}
     eyebrow={kind === 'movie' ? 'MOVIES' : 'SHOWS'}
     icon="close"
     onClose={onClose}
@@ -92,6 +98,15 @@ export function RemoveTitlesModal({ kind, ids, onClose, onDone }: {
             {choice('keep_files', 'folder', 'Keep files, remove from Medialogue',
               `Leave everything on disk and in qBittorrent. Scans skip the ${plan.folders.length === 1 ? 'folder' : 'folders'} until you allow ${plan.folders.length === 1 ? 'it' : 'them'} again in Settings → Media Folders.`)}
           </div>
+        </section>
+        <section className="remove-blocklist">
+          <label className="inline-check">
+            <input type="checkbox" checked={blocklist && mode !== 'replace'} disabled={mode === 'replace'} onChange={(event) => setBlocklist(event.target.checked)} />
+            <span><strong>Add to the Blocklist</strong> · {mode === 'replace'
+              ? `not with a replacement: the ${kind} stays in Medialogue.`
+              : `scans and searches never add ${count === 1 ? `this ${kind}` : `these ${kind}s`} back until ${count === 1 ? 'it is' : 'they are'} unblocked.`}</span>
+          </label>
+          {blocklist && mode !== 'replace' && <Input value={reason} maxLength={2000} onChange={(event) => setReason(event.target.value)} placeholder="Reason (optional)" aria-label="Blocklist reason" />}
         </section>
         {blocked && <div className="settings-note error-note"><Icon name="alert" size={16} /><span>
           Nothing can be deleted: {plan.blocked.join(' ')}

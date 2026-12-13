@@ -1107,6 +1107,27 @@ class IgnoredFolder(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class TitleBlocklist(Base):
+    """A movie or show that is never added to the library.
+
+    Keyed by TMDB id, so it holds whatever folder or release the title turns
+    up in: scans pass over it, and adding it by hand is refused until the
+    entry is removed.
+    """
+
+    __tablename__ = "title_blocklist"
+    __table_args__ = (UniqueConstraint("media_type", "tmdb_id", name="uq_title_blocklist_tmdb"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    media_type: Mapped[MediaType] = mapped_column(SAEnum(MediaType, native_enum=False), nullable=False)
+    tmdb_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    year: Mapped[int | None] = mapped_column(Integer)
+    poster_ref: Mapped[str | None] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class IndexerTrackerHost(Base):
     """A tracker host an indexer's torrents announce to.
 

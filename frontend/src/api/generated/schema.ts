@@ -2733,6 +2733,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/title-blocklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Title Blocklist
+         * @description Movies or shows that are never added to the library, newest first.
+         */
+        get: operations["list_title_blocklist_api_v1_title_blocklist_get"];
+        put?: never;
+        /**
+         * Add Title Blocklist
+         * @description Block a title that is not in the library. One that is goes through Remove, with Blocklist ticked.
+         */
+        post: operations["add_title_blocklist_api_v1_title_blocklist_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/title-blocklist/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete Title Blocklist Entries */
+        post: operations["delete_title_blocklist_entries_api_v1_title_blocklist_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/title-blocklist/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Title Blocklist Entry */
+        delete: operations["delete_title_blocklist_entry_api_v1_title_blocklist__entry_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/torrent-archive": {
         parameters: {
             query?: never;
@@ -3199,6 +3257,8 @@ export interface components {
             indexer_name: string | null;
             /** Info Hash */
             info_hash: string | null;
+            /** Media Poster Ref */
+            media_poster_ref?: string | null;
             /** Media Resource Id */
             media_resource_id?: string | null;
             /** Media Title */
@@ -5007,6 +5067,13 @@ export interface components {
         };
         /** LibraryRemoveRequest */
         LibraryRemoveRequest: {
+            /**
+             * Blocklist
+             * @default false
+             */
+            blocklist: boolean;
+            /** Blocklist Reason */
+            blocklist_reason?: string | null;
             /**
              * Mode
              * @enum {string}
@@ -7670,6 +7737,44 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+        };
+        /** TitleBlocklistCreateRequest */
+        TitleBlocklistCreateRequest: {
+            media_type: components["schemas"]["MediaType"];
+            /** Poster Ref */
+            poster_ref?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Title */
+            title: string;
+            /** Tmdb Id */
+            tmdb_id: number;
+            /** Year */
+            year?: number | null;
+        };
+        /** TitleBlocklistEntryResponse */
+        TitleBlocklistEntryResponse: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            media_type: components["schemas"]["MediaType"];
+            /** Poster Ref */
+            poster_ref?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Title */
+            title: string;
+            /** Tmdb Id */
+            tmdb_id: number;
+            /** Year */
+            year?: number | null;
         };
         /** TorrentArchiveDetail */
         TorrentArchiveDetail: {
@@ -13855,6 +13960,134 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScheduledTaskRunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_title_blocklist_api_v1_title_blocklist_get: {
+        parameters: {
+            query: {
+                media_type: components["schemas"]["MediaType"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleBlocklistEntryResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_title_blocklist_api_v1_title_blocklist_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TitleBlocklistCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleBlocklistEntryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_title_blocklist_entries_api_v1_title_blocklist_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BlocklistBulkDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlocklistDeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_title_blocklist_entry_api_v1_title_blocklist__entry_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlocklistDeleteResponse"];
                 };
             };
             /** @description Validation Error */

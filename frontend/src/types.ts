@@ -694,12 +694,26 @@ export interface InteractiveSearchResult {
   expiresAt: string
 }
 
+/** A movie or show that is never added to the library. */
+export interface TitleBlocklistEntry {
+  id: string
+  mediaType: 'movies' | 'shows'
+  tmdbId: number
+  title: string
+  year?: number
+  posterRef?: string
+  reason?: string
+  createdAt: string
+}
+
 export interface BlocklistEntry {
   id: string
   mediaType: 'movies' | 'shows'
   targetEntityType: string
   mediaResourceId?: string
   mediaTitle?: string
+  /** The poster of the movie or show the release was for. */
+  mediaPosterRef?: string
   sourceTitle: string
   infoHash?: string
   indexerName?: string

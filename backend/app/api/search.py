@@ -53,6 +53,7 @@ from app.services.jobs import create_job, publish_job_status
 from app.services.runtime_jobs import launch_runtime_job
 from app.services.blocklist import blocklist_for_results, matching_blocklist_entry
 from app.services.movies import create_movie_from_metadata
+from app.services.title_blocklist import ensure_title_allowed
 from app.services.search import SearchTarget, cleanup_expired_search_results, run_search_job
 from app.services.shows import add_show_from_tmdb
 from app.services.libraries import root_library_id, title_storage_root
@@ -152,6 +153,7 @@ async def search_unattached_movie(
 ) -> JobAcceptedResponse:
     if await db.scalar(select(Movie.id).where(Movie.tmdb_id == payload.tmdb_id)) is not None:
         raise AppError("MOVIE_ALREADY_EXISTS", "That TMDB Movie is already in the library.", status_code=409)
+    await ensure_title_allowed(db, MediaType.MOVIES, payload.tmdb_id)
     if await db.get(QualityProfile, payload.quality_profile_id) is None:
         raise AppError("INVALID_QUALITY_PROFILE", "Quality Profile does not exist.", status_code=422)
     configuration = await get_tmdb_configuration(db)
@@ -193,6 +195,7 @@ async def preview_unattached_show(
         raise AppError("INVALID_TMDB_ID", "TMDB Show id must be positive.", status_code=422)
     if await db.scalar(select(Show.id).where(Show.tmdb_id == tmdb_id)) is not None:
         raise AppError("SHOW_ALREADY_EXISTS", "That TMDB Show is already in the library.", status_code=409)
+    await ensure_title_allowed(db, MediaType.SHOWS, tmdb_id)
     details = await get_show_details(db, tmdb_id, client_factory=tmdb_factory)
     if details is None:
         raise AppError("TMDB_UNAVAILABLE", "TMDB Show lookup failed.", status_code=503)
@@ -225,6 +228,8 @@ async def search_unattached_show_season(
 ) -> JobAcceptedResponse:
     if await db.get(QualityProfile, payload.quality_profile_id) is None:
         raise AppError("INVALID_QUALITY_PROFILE", "Quality Profile does not exist.", status_code=422)
+    if await db.scalar(select(Show.id).where(Show.tmdb_id == payload.tmdb_id)) is None:
+        await ensure_title_allowed(db, MediaType.SHOWS, payload.tmdb_id)
     details = await get_show_details(db, payload.tmdb_id, client_factory=tmdb_factory)
     if details is None:
         raise AppError("TMDB_UNAVAILABLE", "TMDB Show lookup failed.", status_code=503)
@@ -469,6 +474,8 @@ async def download_search_result(
             raise AppError("SEARCH_TARGET_INVALID", "The TMDB search target is incomplete.", status_code=409)
         if await db.scalar(select(Movie.id).where(Movie.tmdb_id == tmdb_id)) is not None:
             raise AppError("MOVIE_ALREADY_EXISTS", "That TMDB Movie is already in the library.", status_code=409)
+        # Checked before qBittorrent is asked: the movie is only created after it accepts.
+        await ensure_title_allowed(db, MediaType.MOVIES, tmdb_id)
     if unattached_show_season:
         tmdb_id = int(target.get("tmdb_id") or 0)
         target_season_number = int(target["season"]) if target.get("season") is not None else None
@@ -482,6 +489,8 @@ async def download_search_result(
                 status_code=409,
             )
         target_show = await db.scalar(select(Show).where(Show.tmdb_id == tmdb_id))
+        if target_show is None:
+            await ensure_title_allowed(db, MediaType.SHOWS, tmdb_id)
     # The folder the download belongs in: the one picked for a new title, or
     # the one an existing title's files are in. Its category is the default.
     folder: StorageRoot | None = None

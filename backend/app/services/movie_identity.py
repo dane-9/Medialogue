@@ -44,6 +44,11 @@ async def apply_movie_identity(
     in rather than paying for a second request.
     """
 
+    if movie.tmdb_id != tmdb_id:
+        from app.models.domain import MediaType
+        from app.services.title_blocklist import ensure_title_allowed
+
+        await ensure_title_allowed(db, MediaType.MOVIES, tmdb_id)
     if metadata is None:
         metadata = await load_tmdb_movie(db, tmdb_id, tmdb_client_factory)
 

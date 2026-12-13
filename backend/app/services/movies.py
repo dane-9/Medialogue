@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.domain import IdentityState, Movie
+from app.models.domain import IdentityState, MediaType, Movie
 from app.services.events import create_event
 
 
@@ -46,6 +46,9 @@ async def create_movie_from_metadata(
     existing = await db.scalar(select(Movie).where(Movie.tmdb_id == tmdb_id))
     if existing is not None:
         return existing
+    from app.services.title_blocklist import ensure_title_allowed
+
+    await ensure_title_allowed(db, MediaType.MOVIES, tmdb_id)
     movie = Movie(
         library_id=library_id,
         title=title,
@@ -96,6 +99,10 @@ async def add_movie_from_tmdb(
     existing = await db.scalar(select(Movie).where(Movie.tmdb_id == tmdb_id))
     if existing is not None:
         return existing
+    from app.services.title_blocklist import ensure_title_allowed
+
+    # Before the TMDB call: a blocked title is refused without one.
+    await ensure_title_allowed(db, MediaType.MOVIES, tmdb_id)
 
     if client_factory is None or api_key is None:
         raise RuntimeError("TMDB client is required to add a Movie")

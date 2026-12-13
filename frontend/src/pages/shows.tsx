@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cachedList, rememberList } from '../lib/listCache'
 import { needsAttention, statusTone } from '../lib/status'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Field, SettingsGroup } from '../components/settings'
 import { Icon } from '../components/Icon'
 import { Tooltip } from '../components/Tooltip'
@@ -52,6 +52,7 @@ export function ShowsPage({ library }: { library?: Library } = {}) {
   const [cardBusy, setCardBusy] = useState<string | null>(null)
   const [context, setContext] = useState<{ x: number; y: number } | null>(null)
   const [removing, setRemoving] = useState<string[] | null>(null)
+  const [removeToBlocklist, setRemoveToBlocklist] = useState(false)
   // Matches the server default, so the chip does not flash on before the fetch.
   const [countSpecials, setCountSpecials] = useState(false)
   const [specialsBusy, setSpecialsBusy] = useState(false)
@@ -132,9 +133,9 @@ export function ShowsPage({ library }: { library?: Library } = {}) {
     {message && <div className="settings-note"><Icon name="info" size={16} /><span>{message}</span></div>}
     {error && <EmptyState title="Could not load Shows" detail={error} />}
     {!error && !loading && (view === 'cards' ? <VirtualGrid className="media-grid show-grid" items={filtered} itemKey={(show) => show.id} renderItem={(show) => <ShowCard show={show} selected={selected.has(show.id)} onToggle={toggleSelected} onContext={openContext} busy={cardBusy === show.id} onCheckUpgrade={checkShowForUpgrade} />} /> : <ShowTable items={filtered} selected={selected} onToggle={toggleSelected} onSelectAll={selectAll} onClear={clear} onContext={openContext} />)}
-    {context && <><div className="context-dismiss-layer" onClick={() => setContext(null)} onContextMenu={(event) => { event.preventDefault(); setContext(null) }} /><LibraryContextMenu position={context} count={selected.size} noun="show" onRemove={() => { setRemoving([...selected]); setContext(null) }} onClear={() => { clear(); setContext(null) }} /></>}
+    {context && <><div className="context-dismiss-layer" onClick={() => setContext(null)} onContextMenu={(event) => { event.preventDefault(); setContext(null) }} /><LibraryContextMenu position={context} count={selected.size} noun="show" onRemove={() => { setRemoveToBlocklist(false); setRemoving([...selected]); setContext(null) }} onBlocklist={() => { setRemoveToBlocklist(true); setRemoving([...selected]); setContext(null) }} onClear={() => { clear(); setContext(null) }} /></>}
     {filtersOpen && <CustomFiltersModal mediaType="shows" noun="shows" filters={customFilters.filters} fields={showFilterFields} items={items} onChanged={customFilters.setFilters} onApply={setFilter} onClose={() => setFiltersOpen(false)} />}
-    {removing && <RemoveTitlesModal kind="show" ids={removing} onClose={() => setRemoving(null)} onDone={(text) => { setRemoving(null); clear(); setMessage(text); void load(false) }} />}
+    {removing && <RemoveTitlesModal kind="show" ids={removing} blocklist={removeToBlocklist} onClose={() => setRemoving(null)} onDone={(text) => { setRemoving(null); clear(); setMessage(text); void load(false) }} />}
     {!error && !loading && !filtered.length && <EmptyState icon="tv-screen" title={items.length ? 'No shows match this filter' : 'No Shows yet'} detail={items.length ? 'Try another library filter.' : 'Add a Show from TMDB, or scan a Show media folder to find existing files.'} />}
   </Page>
 }
@@ -194,6 +195,8 @@ export function ShowDetailPage({ id }: { id: string }) {
   const [episodeFilter, setEpisodeFilter] = useState<'all' | 'missing' | 'problems'>('all')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [blocklisting, setBlocklisting] = useState(false)
+  const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   const [mappingEditor, setMappingEditor] = useState<{ media: EpisodeMedia; season: Season } | null>(null)
   const [mappingEpisodeIds, setMappingEpisodeIds] = useState<string[]>([])
@@ -325,7 +328,7 @@ export function ShowDetailPage({ id }: { id: string }) {
   const heroStatus = needsAttention(show.status)
   const problems = show.problems ?? []
   const openOrdering = () => { setOrderingOpen(true); void loadOrderings() }
-  return <Page title={show.title} subtitle={`${show.year || 'Year unknown'} · ${show.tmdbId ? `TMDB ${show.tmdbId}` : show.id}`} back={backLabel} backTo={backTo}>
+  return <Page title={show.title} subtitle={`${show.year || 'Year unknown'} · ${show.tmdbId ? `TMDB ${show.tmdbId}` : show.id}`} back={backLabel} backTo={backTo} action={<Button variant="ghost" icon="blocklist" onClick={() => setBlocklisting(true)}>Add to Blocklist</Button>}>
     {message && <div className="settings-note"><Icon name="info" size={16} /><span>{message}</span></div>}
     {mappingEditor && <Panel title="Correct episode mapping" eyebrow="LOGICAL MAPPING ONLY"><div className="settings-note"><Icon name="info" size={15} /><span>This changes only Medialogue's episode mapping. The file is not renamed, moved, copied, or modified.</span></div><div className="mapping-path">{mappingEditor.media.path}</div><div className="mapping-grid">{mappingEditor.season.episodes.map((episode) => <label className="inline-check" key={episode.id}><input type="checkbox" checked={mappingEpisodeIds.includes(episode.id)} onChange={(event) => setMappingEpisodeIds((current) => event.target.checked ? [...current, episode.id] : current.filter((item) => item !== episode.id))} />S{String(episode.seasonNumber).padStart(2, '0')}E{String(episode.episodeNumber).padStart(2, '0')} · {episode.title || 'Untitled episode'}</label>)}</div><div className="settings-footer"><Button variant="ghost" onClick={() => setMappingEditor(null)}>Cancel</Button><Button variant="primary" onClick={() => void saveMapping()} disabled={busy || !mappingEpisodeIds.length}>{busy ? 'Saving…' : 'Save mapping'}</Button></div></Panel>}
     <div className="detail-single">
@@ -421,6 +424,11 @@ export function ShowDetailPage({ id }: { id: string }) {
       <Panel title="Release history">{show.recentEvents?.length ? show.recentEvents.map((event, index) => <div className="history-row" key={event.id ?? `${event.type}-${index}`}><span className="history-line" /><div><strong>{event.message}</strong><span>{formatEvidenceDate(event.createdAt)}</span></div><Badge tone={event.type.includes('replaced') ? 'purple' : event.type.includes('duplicate') || event.type.includes('conflict') ? 'red' : 'neutral'}>{event.type.replaceAll('.', ' ')}</Badge></div>) : <div className="history-empty">No show or episode events recorded yet.</div>}</Panel>
       <TorrentHistoryPanel items={show.torrentHistory} noun="show" />
     </div>
+    {blocklisting && <RemoveTitlesModal kind="show" ids={[id]} blocklist onClose={() => setBlocklisting(false)} onDone={(text, tone) => {
+      setBlocklisting(false)
+      if (tone === 'error') { setMessage(text); return }
+      navigate(backTo)
+    }} />}
     {searching && <SeasonDownloadWizard
       show={{ title: show.title, year: show.year, poster: show.poster, overview: show.overview, tmdbId: show.tmdbId, folderCategory: show.folderCategory }}
       season={{

@@ -64,8 +64,24 @@ describe('RemoveTitlesModal', () => {
     const button = await confirmButton()
     await screen.findByText('/media/movies/Movie 5')
     expect(button.disabled).toBe(true)
-    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('checkbox', { name: /I understand/ }))
     expect(button.disabled).toBe(false)
+  })
+
+  it('blocklists the titles it removes when asked, but never with a replacement', async () => {
+    const onDone = vi.fn()
+    render(<RemoveTitlesModal kind="movie" ids={['m-1']} blocklist onClose={vi.fn()} onDone={onDone} />)
+    const button = await confirmButton()
+    const blocklist = screen.getByRole('checkbox', { name: /Add to the Blocklist/ }) as HTMLInputElement
+    expect(blocklist.checked).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: /find a replacement/ }))
+    expect(blocklist.checked).toBe(false)
+    expect(blocklist.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: /Delete files and remove/ }))
+    fireEvent.change(screen.getByLabelText('Blocklist reason'), { target: { value: 'Not for us' } })
+    fireEvent.click(button)
+    await waitFor(() => expect(api.remove).toHaveBeenCalledWith({ movieIds: ['m-1'] }, 'forget', { reason: 'Not for us' }))
+    await waitFor(() => expect(onDone.mock.calls[0][0]).toMatch(/on the Blocklist/))
   })
 
   it('stays open on a failure so the removal can be retried', async () => {

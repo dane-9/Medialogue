@@ -54,8 +54,33 @@ async def library_history(
 
 
 class LibraryRemovePlanRequest(BaseModel):
-    movie_ids: list[UUID] = Field(default_factory=list, max_length=500)
-    show_ids: list[UUID] = Field(default_factory=list, max_length=500)
+    #: Each title's resource id, as the library pages address it: its TMDB id,
+    #: or its internal id when it has none.
+    movie_ids: list[str] = Field(default_factory=list, max_length=500)
+    show_ids: list[str] = Field(default_factory=list, max_length=500)
+
+
+async def _title_ids(db: AsyncSession, payload: LibraryRemovePlanRequest) -> tuple[list[UUID], list[UUID]]:
+    """The internal ids of the titles a request names by resource id."""
+
+    from app.models.domain import Movie, Show
+
+    async def resolve(model, values: list[str], noun: str) -> list[UUID]:
+        found: list[UUID] = []
+        for value in dict.fromkeys(item.strip() for item in values if item.strip()):
+            if value.isdigit():
+                row_id = await db.scalar(select(model.id).where(model.tmdb_id == int(value)))
+            else:
+                try:
+                    row_id = await db.scalar(select(model.id).where(model.id == UUID(value)))
+                except ValueError:
+                    row_id = None
+            if row_id is None:
+                raise AppError("NOT_FOUND", f"A selected {noun} is no longer in the library. Reload and try again.", status_code=404)
+            found.append(row_id)
+        return found
+
+    return await resolve(Movie, payload.movie_ids, "movie"), await resolve(Show, payload.show_ids, "show")
 
 
 class LibraryRemoveRequest(LibraryRemovePlanRequest):
@@ -63,6 +88,9 @@ class LibraryRemoveRequest(LibraryRemovePlanRequest):
     #: files and lists the titles in Replace Media as Missing; "keep_files"
     #: removes the titles, leaves the files and has scans skip their folders.
     mode: Literal["forget", "replace", "keep_files"]
+    #: Also put the titles on the Blocklist, so no scan or search adds them back.
+    blocklist: bool = False
+    blocklist_reason: str | None = Field(default=None, max_length=2000)
 
 
 @router.post("/remove-plan", response_model=DownloadDeletePlanResponse)
@@ -75,7 +103,8 @@ async def plan_library_remove(
 
     from app.services.download_deletion import plan_title_removal
 
-    return _plan_response(await plan_title_removal(db, payload.movie_ids, payload.show_ids))
+    movie_ids, show_ids = await _title_ids(db, payload)
+    return _plan_response(await plan_title_removal(db, movie_ids, show_ids))
 
 
 @router.post("/remove", response_model=DownloadDeletePlanResponse)
@@ -87,10 +116,29 @@ async def remove_from_library(
 ) -> DownloadDeletePlanResponse:
     """Remove movies or shows: with their files and torrents, or keeping the files."""
 
+    from app.models.domain import Movie, Show
     from app.services.download_deletion import execute_title_removal
 
-    return _plan_response(await execute_title_removal(
-        db, payload.movie_ids, payload.show_ids, mode=payload.mode, client_factory=client_factory))
+    if payload.blocklist and payload.mode == "replace":
+        raise AppError("VALIDATION_ERROR", "A title kept in Replace Media cannot also be blocklisted.", status_code=422)
+    # Read before the removal deletes the rows.
+    movie_ids, show_ids = await _title_ids(db, payload)
+    titles = [
+        *((await db.scalars(select(Movie).where(Movie.id.in_(movie_ids)))).all() if movie_ids else []),
+        *((await db.scalars(select(Show).where(Show.id.in_(show_ids)))).all() if show_ids else []),
+    ] if payload.blocklist else []
+    blocked = [(type(title), title.tmdb_id, title.title, title.year, title.poster_ref) for title in titles]
+    plan = await execute_title_removal(db, movie_ids, show_ids, mode=payload.mode, client_factory=client_factory)
+    if blocked:
+        from app.services.title_blocklist import block_title
+
+        for kind, tmdb_id, title, year, poster_ref in blocked:
+            if tmdb_id is None:
+                continue
+            await block_title(db, media_type=MediaType.MOVIES if kind is Movie else MediaType.SHOWS, tmdb_id=tmdb_id,
+                              title=title, year=year, poster_ref=poster_ref, reason=payload.blocklist_reason)
+        await db.commit()
+    return _plan_response(plan)
 
 
 class IgnoredFolderItem(BaseModel):

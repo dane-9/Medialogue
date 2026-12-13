@@ -127,6 +127,10 @@ async def move_releases(
     target = await db.scalar(select(Movie).where(Movie.tmdb_id == tmdb_id))
     created = target is None
     if target is None:
+        from app.models.domain import MediaType
+        from app.services.title_blocklist import ensure_title_allowed
+
+        await ensure_title_allowed(db, MediaType.MOVIES, tmdb_id)
         metadata = await load_tmdb_movie(db, tmdb_id, tmdb_client_factory)
         directory = await db.scalar(select(MediaDirectory).where(MediaDirectory.movie_release_id.in_(moving)).limit(1))
         library_id = (await directory_library_id(db, directory) if directory is not None else None) or source.library_id

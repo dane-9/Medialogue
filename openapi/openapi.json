@@ -210,6 +210,17 @@
             ],
             "title": "Info Hash"
           },
+          "media_poster_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Poster Ref"
+          },
           "media_resource_id": {
             "anyOf": [
               {
@@ -5342,7 +5353,6 @@
         "properties": {
           "movie_ids": {
             "items": {
-              "format": "uuid",
               "type": "string"
             },
             "maxItems": 500,
@@ -5351,7 +5361,6 @@
           },
           "show_ids": {
             "items": {
-              "format": "uuid",
               "type": "string"
             },
             "maxItems": 500,
@@ -5364,6 +5373,23 @@
       },
       "LibraryRemoveRequest": {
         "properties": {
+          "blocklist": {
+            "default": false,
+            "title": "Blocklist",
+            "type": "boolean"
+          },
+          "blocklist_reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocklist Reason"
+          },
           "mode": {
             "enum": [
               "forget",
@@ -5375,7 +5401,6 @@
           },
           "movie_ids": {
             "items": {
-              "format": "uuid",
               "type": "string"
             },
             "maxItems": 500,
@@ -5384,7 +5409,6 @@
           },
           "show_ids": {
             "items": {
-              "format": "uuid",
               "type": "string"
             },
             "maxItems": 500,
@@ -13346,6 +13370,132 @@
           "created_at"
         ],
         "title": "TagResponse",
+        "type": "object"
+      },
+      "TitleBlocklistCreateRequest": {
+        "properties": {
+          "media_type": {
+            "$ref": "#/components/schemas/MediaType"
+          },
+          "poster_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Ref"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "title": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "tmdb_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Tmdb Id",
+            "type": "integer"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "media_type",
+          "tmdb_id",
+          "title"
+        ],
+        "title": "TitleBlocklistCreateRequest",
+        "type": "object"
+      },
+      "TitleBlocklistEntryResponse": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "media_type": {
+            "$ref": "#/components/schemas/MediaType"
+          },
+          "poster_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Ref"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "tmdb_id": {
+            "title": "Tmdb Id",
+            "type": "integer"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "id",
+          "media_type",
+          "tmdb_id",
+          "title",
+          "created_at"
+        ],
+        "title": "TitleBlocklistEntryResponse",
         "type": "object"
       },
       "TorrentArchiveDetail": {
@@ -23549,6 +23699,176 @@
         "summary": "Run Task",
         "tags": [
           "scheduled tasks"
+        ]
+      }
+    },
+    "/api/v1/title-blocklist": {
+      "get": {
+        "description": "Movies or shows that are never added to the library, newest first.",
+        "operationId": "list_title_blocklist_api_v1_title_blocklist_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "media_type",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MediaType"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TitleBlocklistEntryResponse"
+                  },
+                  "title": "Response List Title Blocklist Api V1 Title Blocklist Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Title Blocklist",
+        "tags": [
+          "blocklist"
+        ]
+      },
+      "post": {
+        "description": "Block a title that is not in the library. One that is goes through Remove, with Blocklist ticked.",
+        "operationId": "add_title_blocklist_api_v1_title_blocklist_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TitleBlocklistCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleBlocklistEntryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Title Blocklist",
+        "tags": [
+          "blocklist"
+        ]
+      }
+    },
+    "/api/v1/title-blocklist/delete": {
+      "post": {
+        "operationId": "delete_title_blocklist_entries_api_v1_title_blocklist_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlocklistBulkDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlocklistDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Title Blocklist Entries",
+        "tags": [
+          "blocklist"
+        ]
+      }
+    },
+    "/api/v1/title-blocklist/{entry_id}": {
+      "delete": {
+        "operationId": "delete_title_blocklist_entry_api_v1_title_blocklist__entry_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlocklistDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Title Blocklist Entry",
+        "tags": [
+          "blocklist"
         ]
       }
     },

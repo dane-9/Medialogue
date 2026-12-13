@@ -1015,14 +1015,13 @@ async def _reconcile_movie_directory(
         )
         db.add(directory)
         _sync_files(directory, observation)
-    db.add(
-        ParseEvidence(
-            source_type=SourceType.DIRECTORY_NAME,
-            source_id=directory.id,
-            raw_name=observation.name,
-            parse_snapshot={**folder_parse.to_dict(), "identity_confidence": confidence},
-        )
+    parse_evidence = ParseEvidence(
+        source_type=SourceType.DIRECTORY_NAME,
+        source_id=directory.id,
+        raw_name=observation.name,
+        parse_snapshot={**folder_parse.to_dict(), "identity_confidence": confidence},
     )
+    db.add(parse_evidence)
 
     if manual_identity and movie is not None:
         title = movie.title
@@ -1095,6 +1094,15 @@ async def _reconcile_movie_directory(
         # Exact TMDB identity evidence upgrades a folder-only 0.80 parse to the
         # automatic-attachment threshold without weakening the no-guess rule.
         confidence = max(confidence, 0.95)
+        from app.services.title_blocklist import blocked_title
+
+        if await blocked_title(db, MediaType.MOVIES, tmdb_match.tmdb_id) is not None:
+            # A blocklisted movie is never added; its folder is passed over.
+            # Nothing has been written for it yet, so it is simply let go.
+            if existing_directory is None:
+                db.expunge(directory)
+            db.expunge(parse_evidence)
+            return "ignored"
         await resolve_problem(db, "PLEX_IDENTITY_MISMATCH", "media_directory", directory.id)
         movie = Movie(
             library_id=await directory_library_id(db, directory),

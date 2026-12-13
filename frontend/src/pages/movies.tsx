@@ -55,6 +55,7 @@ export function MoviesPage({ library }: { library?: Library } = {}) {
   const [tagFilter, setTagFilter] = useState(searchParams.get('tag') ?? '')
   const [context, setContext] = useState<{ x: number; y: number } | null>(null)
   const [removing, setRemoving] = useState<string[] | null>(null)
+  const [removeToBlocklist, setRemoveToBlocklist] = useState(false)
   const [cardBusy, setCardBusy] = useState<string | null>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [editionOptions, setEditionOptions] = useState<string[]>([])
@@ -203,9 +204,9 @@ export function MoviesPage({ library }: { library?: Library } = {}) {
     {error && !partial && <EmptyState title="Could not load the movie library" detail={error} />}
     {(!error || partial) && !loading && (view === 'cards' ? <VirtualGrid className="media-grid" items={filtered} itemKey={(movie) => movie.id} renderItem={(movie) => <MovieCard movie={movie} selected={selected.has(movie.id)} onToggle={toggleSelected} onContext={openContext} busy={cardBusy === movie.id} onAction={onCardAction} />} /> : <MovieTable items={filtered} selected={selected} partial={partial} onToggle={toggleSelected} onSelectAll={selectAll} onClear={clear} onContext={openContext} onTagClick={updateTagFilter} />)}
     {!error && !loading && !partial && !filtered.length && <EmptyState icon="clapper" title="No movies discovered yet" detail={tagFilter ? `No movies match the tag “${tagFilter}”.` : 'Add a Movie media folder, then scan it once to find your files.'} />}
-    {context && <><div className="context-dismiss-layer" onClick={() => setContext(null)} onContextMenu={(event) => { event.preventDefault(); setContext(null) }} /><LibraryContextMenu position={context} count={selected.size} noun="movie" onRemove={() => { setRemoving([...selected]); setContext(null) }} onClear={() => { clear(); setContext(null) }} /></>}
+    {context && <><div className="context-dismiss-layer" onClick={() => setContext(null)} onContextMenu={(event) => { event.preventDefault(); setContext(null) }} /><LibraryContextMenu position={context} count={selected.size} noun="movie" onRemove={() => { setRemoveToBlocklist(false); setRemoving([...selected]); setContext(null) }} onBlocklist={() => { setRemoveToBlocklist(true); setRemoving([...selected]); setContext(null) }} onClear={() => { clear(); setContext(null) }} /></>}
     {filtersOpen && <CustomFiltersModal mediaType="movies" noun="movies" filters={customFilters.filters} fields={filterFields} items={movies} onChanged={customFilters.setFilters} onApply={setFilter} onClose={() => setFiltersOpen(false)} />}
-    {removing && <RemoveTitlesModal kind="movie" ids={removing} onClose={() => setRemoving(null)} onDone={(text) => { setRemoving(null); clear(); setMessage(text); void loadMovies() }} />}
+    {removing && <RemoveTitlesModal kind="movie" ids={removing} blocklist={removeToBlocklist} onClose={() => setRemoving(null)} onDone={(text) => { setRemoving(null); clear(); setMessage(text); void loadMovies() }} />}
   </Page>
 }
 
@@ -430,6 +431,7 @@ export function MovieDetailPage({ id }: { id: string }) {
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [blocklisting, setBlocklisting] = useState(false)
   // Change match: the release whose row it was picked on.
   const [match, setMatch] = useState<MovieRelease | null>(null)
   const navigate = useNavigate()
@@ -504,7 +506,7 @@ export function MovieDetailPage({ id }: { id: string }) {
   // Downloading shows as a row in Current releases, so the hero needn't say it too.
   const heroStatus = needsAttention(movie.status) && movie.status !== 'Downloading'
   const currentSummary = <div className="release-summary-row"><div className="release-icon"><Icon name="clapper" size={18} /></div><div className="release-main"><strong>{movie.quality}{movie.edition ? ` · ${movie.edition}` : ''}</strong><span>{movie.location}</span></div><Badge tone={statusTone(movie.status)}>{movie.status}</Badge></div>
-  return <Page title={movie.title} subtitle={`${movie.year} · ${movie.tmdbId ? `TMDB ${movie.tmdbId}` : `Internal ID ${movie.id}`}`} back={`Back to ${movieLibrary?.name ?? 'Movies'}`} backTo={movieLibrary ? `/library/${movieLibrary.id}` : '/movies'}>
+  return <Page title={movie.title} subtitle={`${movie.year} · ${movie.tmdbId ? `TMDB ${movie.tmdbId}` : `Internal ID ${movie.id}`}`} back={`Back to ${movieLibrary?.name ?? 'Movies'}`} backTo={movieLibrary ? `/library/${movieLibrary.id}` : '/movies'} action={<Button variant="ghost" icon="blocklist" onClick={() => setBlocklisting(true)}>Add to Blocklist</Button>}>
     {message && <div className="settings-note"><Icon name="info" size={16} /><span>{message}</span></div>}
     {(movie.rootHealth === 'unavailable' || movie.reconciliation?.rootOffline) && <div className="reconciliation-banner reconciliation-banner-red"><Icon name="alert" size={17} /><div><strong>Media Folder Offline</strong><span>{movie.reconciliation?.rootAffectedCount ?? movie.rootAffectedCount ?? 0} media affected. Missing grace is held until the folder is reachable.</span></div></div>}
     <div className="detail-single">
@@ -557,6 +559,11 @@ export function MovieDetailPage({ id }: { id: string }) {
       <Panel title="Release history">{history.length ? history.map((event, index) => <div className="history-row" key={event.id ?? `${event.type}-${index}`}><span className="history-line" /><div><strong>{event.message}</strong><span>{formatEvidenceDate(event.createdAt)}</span></div><Badge tone={event.type.includes('replaced') ? 'purple' : event.type.includes('duplicate') || event.type.includes('conflict') ? 'red' : 'neutral'}>{event.type.replaceAll('.', ' ')}</Badge></div>) : historyReleases.map((release) => <div className="history-row" key={release.id || release.name}><span className="history-line" /><div><strong>{release.name}</strong><span>{release.state} · first observed {formatEvidenceDate(release.firstSeenAt)}</span></div><Badge tone={releaseStateTone(release.state) as 'green' | 'amber' | 'red' | 'neutral'}>Release</Badge></div>)}{!history.length && !historyReleases.length && <div className="history-empty">No persisted release events yet. New replacement and reappearance events will appear here.</div>}</Panel>
       <TorrentHistoryPanel items={movie.torrentHistory} noun="movie" />
     </div>
+    {blocklisting && <RemoveTitlesModal kind="movie" ids={[id]} blocklist onClose={() => setBlocklisting(false)} onDone={(text, tone) => {
+      setBlocklisting(false)
+      if (tone === 'error') { setMessage(text); return }
+      navigate(movieLibrary ? `/library/${movieLibrary.id}` : '/movies')
+    }} />}
     {searchOpen && <MovieDownloadWizard
       movie={{ tmdbId: movie.tmdbId ?? 0, title: movie.title, year: movie.year, poster: movie.poster, overview: movie.overview }}
       existing={{

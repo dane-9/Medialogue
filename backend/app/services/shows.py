@@ -50,6 +50,7 @@ from app.services.libraries import directory_library_id, note_title_in_other_lib
 from app.services.events import create_event
 from app.services.quality_profiles import evaluate_current_release_score, preferred_release_name
 from app.services.reconciliation import open_problem, resolve_problem
+from app.services.title_blocklist import blocked_title, ensure_title_allowed
 from app.services.episode_ordering import auto_select_episode_ordering
 from app.services.tmdb import TMDBUnavailable, resolve_show_identity_detailed, sync_show_metadata
 
@@ -118,6 +119,7 @@ async def add_show_from_tmdb(
     existing = await db.scalar(select(Show).where(Show.tmdb_id == tmdb_id))
     if existing is not None:
         return existing
+    await ensure_title_allowed(db, MediaType.SHOWS, tmdb_id)
     # Create a provisional row so the metadata sync can populate all fields in
     # one place. If TMDB cannot return details, abort rather than inventing a
     # title for a logical Show.
@@ -631,6 +633,7 @@ async def _reconcile_show_directory(
     )
     if directory is not None and directory.storage_root_id is None:
         directory.storage_root_id = root.id
+    created_directory = directory is None
     if directory is None:
         directory = MediaDirectory(
             storage_root_id=root.id,
@@ -696,6 +699,12 @@ async def _reconcile_show_directory(
             )
             return "review"
         show = await db.scalar(select(Show).where(Show.tmdb_id == match.tmdb_id))
+        if show is None and await blocked_title(db, MediaType.SHOWS, match.tmdb_id) is not None:
+            # A blocklisted show is never added; its folder is passed over.
+            if created_directory:
+                await db.delete(directory)
+                await db.flush()
+            return "ignored"
         if show is None:
             show = Show(
                 library_id=await directory_library_id(db, directory),
