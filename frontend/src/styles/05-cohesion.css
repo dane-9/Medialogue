@@ -700,3 +700,7 @@ select.input { background-color: var(--input-bg); }
 /* The select-all box sits in the column head, above the rows' own boxes. */
 .new-media-col-head.head-with-check { display: flex; align-items: center; gap: var(--s3); }
 .head-check .select-check-dash { background: #fff; }
+
+/* Media folder leads the Setup step rather than being a step of its own. */
+.wizard-field-block { display: grid; gap: var(--s2); }
+.wizard-field-block > .field-label { margin-bottom: 0; }

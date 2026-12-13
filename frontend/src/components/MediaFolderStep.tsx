@@ -58,12 +58,12 @@ export function useMediaFolderChoice(kind: Library['kind']) {
     folder: folders.find((root) => root.id === folderId),
     folderId,
     setFolderId,
-    /** Step 1 only appears when there is a choice to make. */
+    /** The folder list only appears in Setup when there is a choice to make. */
     choosable: folders.length > 1,
   }
 }
 
-/** Wizard step 1: which media folder, and so which library, the title goes into. */
+/** First in the Setup step: which media folder, and so which library, the title goes into. */
 export function MediaFolderStep({ groups, loading, value, onChange, locked }: {
   groups: MediaFolderGroup[]
   loading: boolean

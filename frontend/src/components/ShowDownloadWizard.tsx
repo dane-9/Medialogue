@@ -96,7 +96,7 @@ export function ShowDownloadWizard({ show, onBack, onClose, onComplete }: {
   const [setupLoading, setSetupLoading] = useState(true)
   const [categoryLoading, setCategoryLoading] = useState(false)
   const [clientReload, setClientReload] = useState(0)
-  const [step, setStep] = useState<'folder' | 'setup' | 'search'>('folder')
+  const [step, setStep] = useState<'setup' | 'search'>('setup')
   const folders = useMediaFolderChoice('shows')
   const [searchProfileId, setSearchProfileId] = useState('')
   const [activeSeasonNumber, setActiveSeasonNumber] = useState<number | null>(null)
@@ -130,10 +130,6 @@ export function ShowDownloadWizard({ show, onBack, onClose, onComplete }: {
   const selectedCategory = categories.find((item) => item.name === category)
   const folderCategory = folders.folder?.category
 
-  // With one media folder (or none) there is nothing to pick.
-  useEffect(() => {
-    if (!folders.loading && !folders.choosable) setStep((current) => current === 'folder' ? 'setup' : current)
-  }, [folders.loading, folders.choosable])
   const finalShowFolderName = showFolderName(showFolderBaseName, preview?.year || show.year, includeYearInFolder)
   const finalDestination = joinQbitPath(selectedCategory?.resolvedSavePath, finalShowFolderName)
 
@@ -266,7 +262,7 @@ export function ShowDownloadWizard({ show, onBack, onClose, onComplete }: {
 
   const selectedSeasons = visibleSeasons.filter((season) => Boolean(seasonStates[season.seasonNumber]?.selectedResultId))
   const pendingSeasons = selectedSeasons.filter((season) => !seasonStates[season.seasonNumber]?.submitted)
-  const canContinue = Boolean(preview && profileId && clientId && category && finalShowFolderName && finalDestination && visibleSeasons.length && !setupLoading && !categoryLoading)
+  const canContinue = Boolean((!folders.choosable || folders.folder) && preview && profileId && clientId && category && finalShowFolderName && finalDestination && visibleSeasons.length && !setupLoading && !categoryLoading)
 
   const changeIncludeYear = (checked: boolean) => {
     setIncludeYearInFolder(checked)
@@ -343,25 +339,19 @@ export function ShowDownloadWizard({ show, onBack, onClose, onComplete }: {
           >{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</Select>
         </label>}
         <nav className="wizard-steps" aria-label="Download steps">
-          {folders.choosable && <button
-            type="button"
-            className={step === 'folder' ? 'active' : ''}
-            aria-current={step === 'folder' ? 'step' : undefined}
-            onClick={() => { setStep('folder'); setError('') }}
-          ><i>1</i>Media folder</button>}
           <button
             type="button"
             className={step === 'setup' ? 'active' : ''}
             aria-current={step === 'setup' ? 'step' : undefined}
             onClick={() => { setStep('setup'); setError('') }}
-          ><i>{folders.choosable ? 2 : 1}</i>Setup</button>
+          ><i>1</i>Setup</button>
           <button
             type="button"
             className={step === 'search' ? 'active' : ''}
             aria-current={step === 'search' ? 'step' : undefined}
             disabled={!canContinue}
             onClick={continueToSeasons}
-          ><i>{folders.choosable ? 3 : 2}</i>Select seasons</button>
+          ><i>2</i>Select seasons</button>
         </nav>
         <button className="icon-button" type="button" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>
       </header>
@@ -371,9 +361,8 @@ export function ShowDownloadWizard({ show, onBack, onClose, onComplete }: {
           <div className="wizard-poster">{posterUrl(preview?.posterRef || show.poster) ? <img src={posterUrl(preview?.posterRef || show.poster)} alt="" /> : <Icon name="tv-screen" size={28} />}</div>
           <div><strong className="wizard-title-line">{preview?.title || show.title}{show.imdbRating != null && <span className="wizard-imdb-rating"><img src={imdbLogo} alt="IMDb" /> {show.imdbRating.toFixed(1)}{show.imdbVotes != null ? ` · ${show.imdbVotes.toLocaleString()} Ratings` : ''}</span>}</strong><span>{preview?.year || show.year || 'Year unknown'} · TMDB {show.tmdbId}</span>{(preview?.overview || show.overview) && <p>{preview?.overview || show.overview}</p>}</div>
         </aside>
-        {step === 'folder' ? <section className="wizard-form">
-          <MediaFolderStep groups={folders.groups} loading={folders.loading} value={folders.folderId} onChange={folders.setFolderId} locked={Boolean(committedShowId)} />
-        </section> : <section className="wizard-form">
+        <section className="wizard-form">
+          {folders.choosable && <div className="wizard-field-block"><span className="field-label">Media folder</span><MediaFolderStep groups={folders.groups} loading={folders.loading} value={folders.folderId} onChange={folders.setFolderId} locked={Boolean(committedShowId)} /></div>}
           <div className="wizard-box"><label><span className="field-label">Quality Profile</span><Select value={profileId} onChange={(event) => setProfileId(event.target.value)} disabled={setupLoading || Boolean(committedShowId)}>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</Select></label></div>
           <div className="wizard-destination"><DownloadClientField
             clients={clients}
@@ -405,7 +394,7 @@ export function ShowDownloadWizard({ show, onBack, onClose, onComplete }: {
             <div className="wizard-destination wizard-summary"><span>Final destination</span><strong>{finalDestination || 'Unavailable'}</strong></div>
           </Tooltip>
           {error && <div className="settings-note error-note"><Icon name="alert" size={15} /><span>{error}</span></div>}
-        </section>}
+        </section>
       </div> : <div className="wizard-search show-wizard-search">
         <div className="show-season-tabs" ref={seasonTabsRef} role="tablist" aria-label="Show seasons">
           {visibleSeasons.map((season) => {
@@ -453,9 +442,8 @@ export function ShowDownloadWizard({ show, onBack, onClose, onComplete }: {
         {step === 'search' && activeState?.job
           ? <span className="wizard-foot-count">{activeState.job.resultTotal} Torrent{activeState.job.resultTotal === 1 ? '' : 's'} found</span>
           : null}
-        <span>{step === 'folder' ? (folders.folder ? <>Adds the show to <strong>{folders.folder.library_name}</strong></> : null) : step === 'setup' ? 'Nothing is added to your library until qBittorrent accepts a season pack.' : committedShowId ? 'This show is in your library, a season download has started.' : null}</span>
-        <div>{step === 'folder' ? <><Button variant="secondary" type="button" onClick={onBack}>Back</Button><Button variant="primary" type="button" disabled={folders.loading || !folders.folder} onClick={() => setStep('setup')}>Continue</Button></>
-          : step === 'setup' ? <><Button variant="secondary" type="button" onClick={folders.choosable ? () => setStep('folder') : onBack}>Back</Button><Button variant="primary" type="button" disabled={!canContinue} onClick={continueToSeasons}>Continue</Button></> : <><Button variant="secondary" type="button" onClick={() => { setStep('setup'); setError('') }}>Back</Button>{committedShowId && pendingSeasons.length === 0 ? <Button variant="primary" type="button" onClick={() => onComplete(committedShowId)}>Open Show</Button> : <Button variant="primary" type="button" disabled={!pendingSeasons.length || submitting} onClick={() => void startDownloads()}>{submitting ? 'Starting downloads…' : `${committedShowId ? 'Retry' : 'Start'} Downloads (${pendingSeasons.length})`}</Button>}</>}</div>
+        <span>{step === 'setup' ? (folders.folder ? <>Adds the show to <strong>{folders.folder.library_name}</strong> once qBittorrent accepts a season pack.</> : 'Nothing is added to your library until qBittorrent accepts a season pack.') : committedShowId ? 'This show is in your library, a season download has started.' : null}</span>
+        <div>{step === 'setup' ? <><Button variant="secondary" type="button" onClick={onBack}>Back</Button><Button variant="primary" type="button" disabled={!canContinue} onClick={continueToSeasons}>Continue</Button></> : <><Button variant="secondary" type="button" onClick={() => { setStep('setup'); setError('') }}>Back</Button>{committedShowId && pendingSeasons.length === 0 ? <Button variant="primary" type="button" onClick={() => onComplete(committedShowId)}>Open Show</Button> : <Button variant="primary" type="button" disabled={!pendingSeasons.length || submitting} onClick={() => void startDownloads()}>{submitting ? 'Starting downloads…' : `${committedShowId ? 'Retry' : 'Start'} Downloads (${pendingSeasons.length})`}</Button>}</>}</div>
       </footer>
     </div>
   </div>
