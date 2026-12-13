@@ -102,7 +102,7 @@ export function LibraryNav({ onEdit }: { onEdit: (library: Library) => void }) {
         }}
         onDragEnd={() => void commitOrder()}
         onDrop={(event) => { event.preventDefault(); void commitOrder() }}>
-        <NavLink to={`/library/${library.id}`} draggable={false} className={`nav-item ${active ? 'active' : ''}`}>
+        <NavLink to={`/library/${library.id}`} draggable={false} className={`nav-item library-kind-${library.kind} ${active ? 'active' : ''}`}>
           <Icon name={libraryIcon(library.kind)} size={17} />
           <span className="library-nav-name">{library.name}</span>
           {flash?.id === library.id && <span className="library-nav-flash">{flash.text}</span>}

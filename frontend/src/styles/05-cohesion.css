@@ -91,6 +91,7 @@ body {
   background: var(--selection);
 }
 .nav-item.active svg { color: var(--accent); }
+.nav-item.library-kind-shows.active svg { color: var(--kind-show); }
 .nav-count {
   border-radius: 2px;
   color: #cfe6f7;
@@ -638,7 +639,8 @@ select.input { background-color: var(--input-bg); }
 .library-menu-hint { padding: 0 var(--s2) var(--s1); color: var(--faint); font-size: var(--t-micro); }
 
 /* The library dialog: the Media folder dialog's settings form, with section tabs above it. */
-.library-dialog .modal-body { min-height: 340px; }
+.library-dialog { width: min(900px, 100%); max-height: 88vh; }
+.library-dialog .modal-body { min-height: min(520px, 60vh); }
 .library-dialog-tabs { padding: var(--s3) var(--s4) 0; }
 .library-dialog-note { margin: calc(var(--s3) * -1) 0 0; color: var(--faint); font-size: var(--t-xs); line-height: 1.45; }
 .library-folder-empty { padding: var(--s4) 0; color: var(--faint); font-size: var(--t-sm); }
