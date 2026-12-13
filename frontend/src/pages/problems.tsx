@@ -279,6 +279,52 @@ function ProblemKeyDetails({ problem, duplicateMovie }: { problem: Problem; dupl
   return <section className="problems-key-details">{rows.map(([label, value, note], index) => <div className="problems-detail-row" key={`${label}-${index}`}><span>{label}</span><div><strong>{value}</strong>{note && <small>{note}</small>}</div></div>)}</section>
 }
 
+/** A client's completed downloads whose files cannot be found, one Problem per client. */
+function isMissingDownloads(problem: Problem): boolean {
+  return problem.code === 'TORRENT_PATH_NOT_FOUND' && Array.isArray(problem.details?.torrents)
+}
+
+/** The downloads themselves, each removable from qBittorrent: that is what is done about them. */
+function MissingDownloads({ problem, actionable, loading, onRemove, onRecheck }: {
+  problem: Problem
+  actionable: boolean
+  loading: boolean
+  onRemove: (torrents: Array<{ id: string; name: string }>) => void
+  onRecheck: () => void
+}) {
+  const details = problem.details ?? {}
+  const torrents = (Array.isArray(details.torrents) ? details.torrents : []).map(problemRecord).map((item) => {
+    const reported = problemText(item.reported_path)
+    const looked = problemText(item.resolved_path) ?? problemText(item.path)
+    return {
+      id: problemText(item.torrent_id) ?? '',
+      name: problemText(item.name) ?? 'Unnamed download',
+      path: reported ?? looked,
+      // Only worth a line when a path mapping made it differ.
+      looked: looked && looked !== reported ? looked : undefined,
+    }
+  })
+  const client = problemText(details.client_name) ?? problem.subject
+  return <section className="missing-downloads">
+    <div className="missing-downloads-head">
+      <div><div className="eyebrow">{client}</div><strong>{torrents.length} download{torrents.length === 1 ? '' : 's'} with no files</strong></div>
+      {actionable && <div className="missing-downloads-actions">
+        <Button variant="ghost" icon="refresh" onClick={onRecheck} disabled={loading}>Recheck</Button>
+        {torrents.length > 1 && <Button variant="danger" onClick={() => onRemove(torrents)} disabled={loading}>Remove all from qBittorrent</Button>}
+      </div>}
+    </div>
+    <div className="missing-downloads-list">{torrents.map((torrent, index) => <div className="missing-download" key={torrent.id || index}>
+      <div>
+        <strong>{torrent.name}</strong>
+        {torrent.path && <code>{torrent.path}</code>}
+        {torrent.looked && <small>Medialogue looked in <code>{torrent.looked}</code></small>}
+      </div>
+      {actionable && torrent.id && <Button variant={torrents.length > 1 ? 'secondary' : 'danger'} onClick={() => onRemove([torrent])} disabled={loading}>Remove from qBittorrent</Button>}
+    </div>)}</div>
+    <p className="missing-downloads-note">Removing takes the torrent out of qBittorrent and leaves its files alone. If the files should be there, a path mapping is usually the cause: fix it, then recheck.</p>
+  </section>
+}
+
 function replacementCandidates(problem: Problem, movie: Movie): MovieRelease[] {
   const ids = new Set(Array.isArray(problem.details?.candidate_release_ids) ? problem.details.candidate_release_ids.map(String) : [])
   return (movie.releasesDetail ?? []).filter((release) => ids.has(release.id))
@@ -550,6 +596,21 @@ export function ProblemsPage() {
     finally { setLoading(false) }
   }
 
+  const removeMissingDownloads = async (torrents: Array<{ id: string; name: string }>) => {
+    if (!current || !torrents.length) return
+    const all = torrents.length === (Array.isArray(current.details?.torrents) ? current.details.torrents.length : 0)
+    const title = torrents.length === 1 ? `Remove ${torrents[0].name} from qBittorrent?` : `Remove ${torrents.length} downloads from qBittorrent?`
+    if (!await confirm({ title, body: 'Only the torrent is removed. Its files, wherever they are, are left alone.', confirmLabel: 'Remove', tone: 'danger' })) return
+    setLoading(true); setMessage('')
+    try {
+      const updated = await problemsApi.resolveProblem(current.id, 'remove_torrents', all ? {} : { torrent_ids: torrents.map((torrent) => torrent.id) })
+      if (updated.status === 'open') setItems((existing) => existing.map((item) => item.id === updated.id ? { ...item, ...updated } : item))
+      else removeSolvedProblem(current)
+      setMessage(torrents.length === 1 ? `Removed ${torrents[0].name} from qBittorrent.` : `Removed ${torrents.length} downloads from qBittorrent.`)
+    } catch (reason) { setMessage(reason instanceof Error ? reason.message : 'Could not remove the download from qBittorrent.') }
+    finally { setLoading(false) }
+  }
+
   const chooseReplacement = async (releaseId: string) => {
     if (!current || !releaseId) return
     setLoading(true); setMessage('')
@@ -627,15 +688,17 @@ export function ProblemsPage() {
 </div></header><div className="problems-detail-body">{/* Its description is word for word the resolution guidance shown below. */}
         {current.code !== 'DUPLICATE_EPISODE_RELEASE' && <div className="problems-lead"><p>{current.detail}</p></div>}
         {current.code === 'PLEX_IDENTITY_MISMATCH' && <PlexIdentityComparison problem={current} />}
-        <ProblemKeyDetails problem={current} duplicateMovie={duplicateMovie} />
+        {isMissingDownloads(current)
+          ? <MissingDownloads problem={current} actionable={queueStatus === 'open'} loading={loading} onRemove={(torrents) => void removeMissingDownloads(torrents)} onRecheck={() => void recheckCurrent()} />
+          : <ProblemKeyDetails problem={current} duplicateMovie={duplicateMovie} />}
         {queueStatus === 'open' && current.code === 'DUPLICATE_PHYSICAL_RELEASE' && duplicateMovie && <MovieEditionResolver key={`${current.id}-${duplicateMovie.releasesDetail?.map((release) => `${release.id}:${release.editionOverrideActive}:${release.edition ?? ''}`).join('|')}`} problem={current} movie={duplicateMovie} options={editionOptions} loading={loading} onSaved={editionsSaved} />}
         {queueStatus === 'open' && current.workflow === 'manual' && current.code !== 'DUPLICATE_PHYSICAL_RELEASE' && <div className="problems-resolution"><p>Delete the unwanted copy from your drive, then recheck. Medialogue will not delete media or choose a preferred copy for you.</p><Button variant="primary" icon="refresh" onClick={() => void recheckCurrent()} disabled={loading}>Recheck</Button></div>}
-        {queueStatus === 'open' && current.workflow === 'config' && <div className="problems-resolution"><p>Correct the relevant media-folder or path-mapping configuration, then recheck this Problem.</p><Button variant="primary" icon="folder" onClick={() => navigate('/settings?tab=Media%20Folders')}>Open Media Folders</Button><Button variant="ghost" icon="refresh" onClick={() => void recheckCurrent()} disabled={loading}>Recheck</Button></div>}
+        {queueStatus === 'open' && current.workflow === 'config' && !isMissingDownloads(current) && <div className="problems-resolution"><p>Correct the relevant media-folder or path-mapping configuration, then recheck this Problem.</p><Button variant="primary" icon="folder" onClick={() => navigate('/settings?tab=Media%20Folders')}>Open Media Folders</Button><Button variant="ghost" icon="refresh" onClick={() => void recheckCurrent()} disabled={loading}>Recheck</Button></div>}
         {queueStatus === 'open' && current.code === 'PLEX_IDENTITY_MISMATCH' && !editingPlexIdentity && <div className="problems-resolution"><p>Which system needs correcting?</p><Button variant="primary" icon="external" onClick={openPlex}>Medialogue is correct, open Plex</Button>{current.availableActions?.some((action) => action === 'confirm_movie_match' || action === 'confirm_show_match') && <Button variant="ghost" onClick={beginPlexIdentityChange}>Medialogue is wrong, change identity</Button>}<Button variant="ghost" icon="refresh" onClick={() => void recheckCurrent()} disabled={loading}>Recheck</Button></div>}
         {queueStatus === 'open' && current.code === 'AMBIGUOUS_REPLACEMENT_TARGET' && duplicateMovie && current.availableActions?.includes('choose_replacement_target') && <ReplacementTargetPicker key={current.id} problem={current} movie={duplicateMovie} loading={loading} onChoose={(releaseId) => void chooseReplacement(releaseId)} onRecheck={() => void recheckCurrent()} />}
         {queueStatus === 'open' && current.workflow === 'waiting' && current.code !== 'PLEX_IDENTITY_MISMATCH' && current.code !== 'AMBIGUOUS_REPLACEMENT_TARGET' && <div className="problems-resolution"><p>Recheck the current external and filesystem evidence. If the condition is gone, this Problem will leave the queue.</p><Button variant="primary" icon="refresh" onClick={() => void recheckCurrent()} disabled={loading}>Recheck</Button></div>}
         {queueStatus === 'open' && (current.workflow === 'choice' || editingPlexIdentity) && <ProblemsIdentityPicker problem={current} matches={tmdbMatches} selected={selectedTmdb} query={tmdbQuery} loading={loading} onQuery={setTmdbQuery} onSearch={() => void runTmdbSearch()} onSelect={setSelectedTmdb} onApply={() => void applyTmdbMatch()} onCancel={editingPlexIdentity ? () => setEditingPlexIdentity(false) : undefined} />}
-        <ProblemEvidenceDetails problem={current} />
+        {!isMissingDownloads(current) && <ProblemEvidenceDetails problem={current} />}
       </div></> : <EmptyState icon="alert" title="Select a Problem" detail="Choose an item to see the details and what to do next." />}</article>
     </section>
     {pages > 1 && <div className="pagination-bar"><Button variant="ghost" disabled={page <= 1 || loading} onClick={() => void load(page - 1)}>Previous</Button><span>Page {page} of {pages}</span><Button variant="ghost" disabled={page >= pages || loading} onClick={() => void load(page + 1)}>Next</Button></div>}

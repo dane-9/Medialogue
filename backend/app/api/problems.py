@@ -815,6 +815,7 @@ async def resolve_problem(
         payload.action,
         payload.payload,
         tmdb_client_factory=tmdb_client_factory,
+        qbittorrent_client_factory=qbittorrent_client_factory,
     )
     if payload.action == "recheck":
         parent_job = await create_job(

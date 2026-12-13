@@ -139,3 +139,60 @@ def test_missing_paths_are_one_problem_per_client_after_repeated_passes(archive_
     # The list shows the client as the subject.
     resolved = client.get("/api/v1/problems?status=resolved&reason=TORRENT_PATH_NOT_FOUND").json()
     assert resolved["items"][0]["subject"] == "Main"
+
+
+def test_missing_downloads_can_be_removed_from_qbittorrent_one_at_a_time(archive_client):
+    from app.api.downloads import get_qbittorrent_client_factory
+
+    client, _base, _ = archive_client
+    headers = _login(client)
+    qbit = client.post("/api/v1/download-clients", headers=headers, json={
+        "name": "Main", "url": "http://qbit.test:8080", "username": "u", "password": "p", "scope": "movies", "enabled": True,
+    }).json()
+    client_id = uuid.UUID(qbit["id"])
+
+    async def seed():
+        async with db_session.async_session_factory() as db:
+            ids = []
+            for name in ("Alpha", "Beta"):
+                torrent = Torrent(info_hash=(name[0] * 40).lower(), name=name, metadata_json={})
+                db.add(torrent); await db.flush()
+                db.add(TorrentClientObservation(torrent_id=torrent.id, download_client_id=client_id, is_present=True,
+                                                reported_save_path=f"/remote/{name}", last_seen_at=datetime.now(timezone.utc)))
+                for _ in range(PASSES_BEFORE_PROBLEM):
+                    await report_missing_path(db, torrent, download_client_id=client_id, message="gone")
+                ids.append(str(torrent.id))
+            problem = await db.scalar(select(Problem).where(Problem.reason == "TORRENT_PATH_NOT_FOUND"))
+            await db.commit()
+            return str(problem.id), ids
+
+    problem_id, (alpha, beta) = asyncio.run(seed())
+    removed: list[tuple[str, bool]] = []
+
+    class FakeQBit:
+        def __init__(self, *args, **kwargs): pass
+        async def remove_torrent(self, info_hash, *, delete_files=False): removed.append((info_hash, delete_files))
+        async def close(self): pass
+
+    client.app.dependency_overrides[get_qbittorrent_client_factory] = lambda: FakeQBit
+    try:
+        listed = client.get(f"/api/v1/problems/{problem_id}").json()
+        assert listed["available_actions"][0] == "remove_torrents"
+        first = client.post(f"/api/v1/problems/{problem_id}/resolve", headers=headers,
+                            json={"action": "remove_torrents", "payload": {"torrent_ids": [alpha]}})
+        assert first.status_code == 200, first.text
+        assert first.json()["status"] == "open"
+        assert [item["name"] for item in first.json()["details"]["torrents"]] == ["Beta"]
+        assert removed == [("a" * 40, False)]
+        rest = client.post(f"/api/v1/problems/{problem_id}/resolve", headers=headers,
+                           json={"action": "remove_torrents", "payload": {}})
+        assert rest.status_code == 200, rest.text
+        assert rest.json()["status"] == "resolved"
+        assert removed[-1] == ("b" * 40, False)
+    finally:
+        client.app.dependency_overrides.clear()
+
+    async def observations():
+        async with db_session.async_session_factory() as db:
+            return [row.is_present for row in (await db.scalars(select(TorrentClientObservation))).all()]
+    assert asyncio.run(observations()) == [False, False]

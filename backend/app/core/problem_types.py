@@ -25,7 +25,7 @@ PROBLEM_PRESENTATIONS: dict[str, tuple[str, str, str]] = {
     "TORRENT_PATH_NOT_FOUND": (
         "Download unavailable",
         "Medialogue cannot access the completed download",
-        "qBittorrent reports the download as complete, but its local path is missing, inaccessible, or cannot be resolved. Check the download location and any path mapping.",
+        "qBittorrent lists these downloads as complete, but Medialogue cannot find their files. Remove the ones you no longer want from qBittorrent; their files are left alone.",
     ),
     "ROOT_UNREACHABLE": (
         "Media folder unavailable",

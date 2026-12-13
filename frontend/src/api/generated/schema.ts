@@ -6051,7 +6051,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "restore" | "dismiss" | "recheck" | "confirm_movie_match" | "confirm_show_match" | "choose_replacement_target";
+            action: "restore" | "dismiss" | "recheck" | "confirm_movie_match" | "confirm_show_match" | "choose_replacement_target" | "remove_torrents";
             /** Payload */
             payload?: {
                 [key: string]: unknown;
@@ -6060,7 +6060,7 @@ export interface components {
         /** ProblemResponse */
         ProblemResponse: {
             /** Available Actions */
-            available_actions?: ("restore" | "dismiss" | "recheck" | "confirm_movie_match" | "confirm_show_match" | "choose_replacement_target")[];
+            available_actions?: ("restore" | "dismiss" | "recheck" | "confirm_movie_match" | "confirm_show_match" | "choose_replacement_target" | "remove_torrents")[];
             /**
              * Created At
              * Format: date-time

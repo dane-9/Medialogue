@@ -50,6 +50,8 @@ def available_actions(problem: Problem) -> list[str]:
 
     closing = ["dismiss", "recheck"]
     reason = problem.reason
+    if problem.entity_type == "download_client" and reason == "TORRENT_PATH_NOT_FOUND":
+        return ["remove_torrents", *closing]
     if problem.entity_type == "movie" and reason == "AMBIGUOUS_REPLACEMENT_TARGET":
         return ["choose_replacement_target", *closing]
     if problem.entity_type in {"media_directory", "movie"} and reason in MOVIE_MATCH_REASONS:
@@ -66,6 +68,7 @@ async def resolve_explicit_problem_action(
     payload: dict[str, Any],
     *,
     tmdb_client_factory: Callable[..., Any] | None = None,
+    qbittorrent_client_factory: Callable[..., Any] | None = None,
 ) -> Problem:
     if action == "restore":
         if problem.status != ProblemStatus.DISMISSED:
@@ -155,7 +158,62 @@ async def resolve_explicit_problem_action(
         await _resolution_event(db, problem, "Show identity manually confirmed.")
         return problem
 
+    if action == "remove_torrents":
+        await _remove_missing_torrents(db, problem, payload, qbittorrent_client_factory=qbittorrent_client_factory)
+        return problem
+
     raise AppError("PROBLEM_ACTION_NOT_ALLOWED", f"Unsupported resolution action: {action}", status_code=422)
+
+
+async def _remove_missing_torrents(
+    db: AsyncSession,
+    problem: Problem,
+    payload: dict[str, Any],
+    *,
+    qbittorrent_client_factory: Callable[..., Any] | None,
+) -> None:
+    """Remove downloads whose files cannot be found from their qBittorrent.
+
+    Only the torrent goes: its files, wherever they are, are left alone. Each
+    removed download leaves the Problem, which resolves once none are left.
+    ``payload["torrent_ids"]`` picks some; without it every listed one goes.
+    """
+
+    from app.models.domain import Torrent
+    from app.services.integration_state import get_configured_download_client
+    from app.services.missing_paths import clear_missing_path
+    from app.services.qbittorrent import mark_removed_after_action, run_torrent_action
+
+    if problem.reason != "TORRENT_PATH_NOT_FOUND" or problem.entity_type != "download_client" or problem.entity_id is None:
+        raise AppError("PROBLEM_ACTION_NOT_ALLOWED", "Only missing completed downloads can be removed here.", status_code=409)
+    listed = [
+        str(item.get("torrent_id")) for item in (problem.details or {}).get("torrents") or []
+        if isinstance(item, dict) and item.get("torrent_id")
+    ]
+    requested = payload.get("torrent_ids")
+    wanted = [value for value in listed if requested is None or value in {str(item) for item in requested}]
+    if not wanted:
+        raise AppError("NOT_FOUND", "None of those downloads are listed on this Problem any more.", status_code=404)
+    client = await get_configured_download_client(db, problem.entity_id)
+    if client is None or not client.enabled:
+        raise AppError("DOWNLOAD_CLIENT_UNAVAILABLE", "The download client for this Problem is not available.", status_code=409)
+    torrents = list((await db.scalars(select(Torrent).where(Torrent.id.in_([UUID(value) for value in wanted])))).all())
+    hashes = [torrent.info_hash for torrent in torrents]
+    if hashes:
+        kwargs = {"client_factory": qbittorrent_client_factory} if qbittorrent_client_factory is not None else {}
+        try:
+            await run_torrent_action(client, "remove", hashes, **kwargs)
+        except Exception as exc:
+            raise AppError("UPSTREAM_ERROR", f"{client.name} could not remove the download: {exc}", status_code=502) from exc
+        await mark_removed_after_action(db, client, hashes)
+    for torrent in torrents:
+        await clear_missing_path(db, torrent)
+    # A listed torrent Medialogue no longer knows has nothing left to remove.
+    known = {str(torrent.id) for torrent in torrents}
+    if any(value not in known for value in wanted):
+        from app.services.missing_paths import _entries, _save_group
+        await _save_group(db, problem.entity_id, [item for item in _entries(problem) if str(item.get("torrent_id")) not in set(wanted) - known])
+    await _resolution_event(db, problem, f"Removed {len(wanted)} missing download{'s' if len(wanted) != 1 else ''} from {client.name}.")
 
 
 async def _choose_replacement_target(db: AsyncSession, problem: Problem, payload: dict[str, Any]) -> str:

@@ -66,7 +66,7 @@ describe('Problems page', () => {
   it('lists every download a client cannot find under one Problem', async () => {
     api.problemsPage.mockResolvedValue({ items: [problem({
       code: 'TORRENT_PATH_NOT_FOUND', reason: 'TORRENT_PATH_NOT_FOUND', title: 'Medialogue cannot access the completed download',
-      subject: 'Main', workflow: 'config', entityType: 'download_client', entityId: 'client-1', availableActions: ['dismiss', 'recheck'],
+      subject: 'Main', workflow: 'config', entityType: 'download_client', entityId: 'client-1', availableActions: ['remove_torrents', 'dismiss', 'recheck'],
       details: { client_name: 'Main', count: 2, torrents: [
         { torrent_id: 't-a', name: 'Alpha', reported_path: '/remote/Alpha', resolved_path: '/local/Alpha' },
         { torrent_id: 't-b', name: 'Beta', reported_path: '/remote/Beta', resolved_path: '/local/Beta' },
@@ -78,6 +78,10 @@ describe('Problems page', () => {
     expect(screen.getByText('Beta')).toBeTruthy()
     expect(screen.getByText('/remote/Alpha')).toBeTruthy()
     expect(screen.getByText('/local/Beta')).toBeTruthy()
-    expect(screen.getByText('2 completed downloads not found on disk')).toBeTruthy()
+    expect(screen.getByText('2 downloads with no files')).toBeTruthy()
+    // Removing them is the action; the media-folder settings detour is gone.
+    expect(screen.getAllByRole('button', { name: 'Remove from qBittorrent' })).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Remove all from qBittorrent' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Open Media Folders/ })).toBeNull()
   })
 })

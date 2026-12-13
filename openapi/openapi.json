@@ -8316,7 +8316,8 @@
               "recheck",
               "confirm_movie_match",
               "confirm_show_match",
-              "choose_replacement_target"
+              "choose_replacement_target",
+              "remove_torrents"
             ],
             "title": "Action",
             "type": "string"
@@ -8343,7 +8344,8 @@
                 "recheck",
                 "confirm_movie_match",
                 "confirm_show_match",
-                "choose_replacement_target"
+                "choose_replacement_target",
+                "remove_torrents"
               ],
               "type": "string"
             },
