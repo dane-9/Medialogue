@@ -30,7 +30,7 @@ import { SelectionBar, SelectCheck } from '../components/SelectionBar'
 import { reuseUnchanged } from '../lib/reuseUnchanged'
 import { VirtualGrid, useVirtualRows } from '../components/VirtualList'
 import type { IncomingDownload, Library, MediaProfileSettings, Movie, MovieRelease, QualityDefinition, QualityProfile, ReconciliationEvidence, ReleaseState, TorrentArchiveItem, Tag } from '../types'
-import { MonitorMark, Page, PosterImage, QbitStatusBadge, defaultProfileLabel, formatEvidenceDate, libraryListEvents, useLiveLibraryRefresh } from './shared'
+import { MonitorMark, NOT_IN_PLEX_FILTER, Page, PosterImage, QbitStatusBadge, defaultProfileLabel, formatEvidenceDate, libraryListEvents, missingFromPlex, useLiveLibraryRefresh } from './shared'
 import { useLiveEvent } from '../lib/liveRefresh'
 import { useUpgradeTargets } from '../lib/upgradeTargets'
 import { UpgradeCheckButton, type UpgradeCheckOutcome } from '../components/UpgradeCheckButton'
@@ -56,6 +56,7 @@ export function MoviesPage({ library }: { library?: Library } = {}) {
   const [filter, setFilter] = useRememberedState(`${viewKey}.filter`, 'All')
   const [sort, setSort] = useRememberedState(`${viewKey}.sort`, 'title')
   const [query, setQuery] = useRememberedState(`${viewKey}.query`, '')
+  const plexAvailable = usePlexAvailable()
   const [historyOpen, setHistoryOpen] = useState(false)
   const [tagFilter, setTagFilter] = useState(searchParams.get('tag') ?? '')
   const [context, setContext] = useState<{ x: number; y: number } | null>(null)
@@ -202,7 +203,7 @@ export function MoviesPage({ library }: { library?: Library } = {}) {
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
     return movies.filter((movie) => {
-      const matchesFilter = customFilters.isCustom ? customFilters.matches(movie) : filter === 'All' || (filter === 'Problems' ? needsReview(movie) : filter === 'Unmonitored' ? movie.monitored === false : movie.status === filter)
+      const matchesFilter = customFilters.isCustom ? customFilters.matches(movie) : filter === 'All' || (filter === 'Problems' ? needsReview(movie) : filter === 'Unmonitored' ? movie.monitored === false : filter === NOT_IN_PLEX_FILTER ? missingFromPlex(movie.plex) : movie.status === filter)
       return matchesFilter && (!needle || movie.title.toLowerCase().includes(needle) || String(movie.year ?? '').includes(needle))
     })
   }, [movies, filter, query, customFilters.isCustom, customFilters.matches])
@@ -217,7 +218,7 @@ export function MoviesPage({ library }: { library?: Library } = {}) {
   }, [focus])
   return <Page title={library?.name ?? 'Movies'} subtitle="Your library, exactly where it was downloaded." action={<Button variant="secondary" icon="clock" onClick={() => setHistoryOpen(true)}>History</Button>}>
     {historyOpen && <LibraryHistoryModal mediaType="movies" onClose={() => setHistoryOpen(false)} />}
-    <div className="toolbar"><div className="search-field"><Icon name="search" size={16} /><Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search ${movies.length} ${movies.length === 1 ? 'movie' : 'movies'}…`} /></div><SelectionBar count={selected.size} total={partial ? selected.size : filtered.length} noun="movie" onSelectAll={selectAll} onClear={clear} /><div className="toolbar-spacer" /><Select className="library-control" selectedPrefix="SORT" aria-label="Sort movies" value={sort} onChange={(event) => setSort(event.target.value)}><option value="title">Title A–Z</option><option value="-title">Title Z–A</option><option value="year">Year oldest</option><option value="-year">Year newest</option><option value="quality">Quality low–high</option><option value="-quality">Quality high–low</option><option value="last_observed">Last observed oldest</option><option value="-last_observed">Last observed newest</option><option value="problems">Problems fewest</option><option value="-problems">Problems most</option></Select><LibraryFilterMenu ariaLabel="Filter movies" value={filter} builtIn={['All', 'Downloading', 'Missing', 'Problems', 'Unmonitored', 'Present']} custom={customFilters.filters} onChange={setFilter} onManage={() => setFiltersOpen(true)} /><div className="view-toggle"><button className={view === 'cards' ? 'selected' : ''} onClick={() => changeMovieView('cards')} aria-label="Card view"><Icon name="grid" size={16} /></button><button className={view === 'table' ? 'selected' : ''} onClick={() => changeMovieView('table')} aria-label="Table view"><Icon name="list" size={16} /></button></div></div>
+    <div className="toolbar"><div className="search-field"><Icon name="search" size={16} /><Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search ${movies.length} ${movies.length === 1 ? 'movie' : 'movies'}…`} /></div><SelectionBar count={selected.size} total={partial ? selected.size : filtered.length} noun="movie" onSelectAll={selectAll} onClear={clear} /><div className="toolbar-spacer" /><Select className="library-control" selectedPrefix="SORT" aria-label="Sort movies" value={sort} onChange={(event) => setSort(event.target.value)}><option value="title">Title A–Z</option><option value="-title">Title Z–A</option><option value="year">Year oldest</option><option value="-year">Year newest</option><option value="quality">Quality low–high</option><option value="-quality">Quality high–low</option><option value="last_observed">Last observed oldest</option><option value="-last_observed">Last observed newest</option><option value="problems">Problems fewest</option><option value="-problems">Problems most</option></Select><LibraryFilterMenu ariaLabel="Filter movies" value={filter} builtIn={['All', 'Downloading', 'Missing', 'Problems', 'Unmonitored', 'Present', ...(plexAvailable ? [NOT_IN_PLEX_FILTER] : [])]} custom={customFilters.filters} onChange={setFilter} onManage={() => setFiltersOpen(true)} /><div className="view-toggle"><button className={view === 'cards' ? 'selected' : ''} onClick={() => changeMovieView('cards')} aria-label="Card view"><Icon name="grid" size={16} /></button><button className={view === 'table' ? 'selected' : ''} onClick={() => changeMovieView('table')} aria-label="Table view"><Icon name="list" size={16} /></button></div></div>
     <div className="media-filter-row media-tag-filter">{tags.map((tag) => <button type="button" className={`filter-chip ${tagFilter === tag.name ? 'active' : ''}`} key={tag.id} onClick={() => updateTagFilter(tagFilter === tag.name ? '' : tag.name)}>{tag.name}</button>)}</div>
     {message && <div className="settings-note"><Icon name="info" size={16} /><span>{message}</span></div>}
     {partial && <div className="settings-note" role="status"><span>{error || 'Loading more movies…'}</span></div>}

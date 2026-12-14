@@ -37,6 +37,10 @@ export function PosterImage({ reference, title, size }: { reference?: string; ti
   return <img className="poster-image" src={src} alt={`${title} poster`} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.style.display = 'none' }} />
 }
 
+/** The library filter for titles Plex has not got: not found there, or not checked yet. */
+export const NOT_IN_PLEX_FILTER = 'Not in Plex'
+export const missingFromPlex = (plex?: string) => plex === 'Not in Plex' || plex === 'Pending'
+
 export const libraryInvalidationEvents = [
   'scan.progress', 'scan.completed', 'scan.failed',
   'media.present', 'media.missing', 'media.reappeared', 'release.merged',
