@@ -882,13 +882,6 @@ export function UpgradeMediaPage() {
                 {upgradeStartable(item) && <Tooltip asChild content="View all releases">
                   <button type="button" className="icon-button" aria-label={`View all releases for ${item.mediaTitle}`} onClick={() => void openResults(item)}><Icon name="search" size={15} /></button>
                 </Tooltip>}
-                {upgradeStartable(item) && (upgradeSnoozed(item)
-                  ? <Tooltip asChild content={`Snoozed until ${snoozeDate(item.snoozedUntil!)} · bring it back now`}>
-                    <button type="button" className="icon-button upgrade-snoozed" aria-label={`Unsnooze the upgrade for ${item.mediaTitle}`} disabled={busyId === item.id} onClick={() => void setSnoozed(item, false)}><Icon name="clock" size={15} /></button>
-                  </Tooltip>
-                  : <Tooltip asChild content={`Snooze for ${SNOOZE_DAYS} days`}>
-                    <button type="button" className="icon-button" aria-label={`Snooze the upgrade for ${item.mediaTitle} for ${SNOOZE_DAYS} days`} disabled={busyId === item.id} onClick={() => void setSnoozed(item, true)}><Icon name="clock" size={15} /></button>
-                  </Tooltip>)}
               </span>
             </div>
           })}
