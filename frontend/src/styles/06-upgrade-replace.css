@@ -383,3 +383,47 @@
 /* A poster that opens the title's page: outlined on hover so it reads as a link. */
 .new-media-poster-link { transition: border-color .12s, box-shadow .12s; cursor: pointer; }
 .new-media-poster-link:hover, .new-media-poster-link:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); outline: none; }
+
+/* A title's upgrade button on its library card: green while Upgrade Media
+   holds an upgrade for it, a light tracing its outline while it checks, red
+   for a moment when the check found nothing. */
+@property --upgrade-check-turn { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+@keyframes upgrade-check-trace { to { --upgrade-check-turn: 360deg; } }
+.upgrade-check { position: relative; }
+.media-card-actions .upgrade-check.has-upgrade {
+  border-color: var(--ok-line);
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 22%, rgba(23, 29, 37, .94));
+}
+.media-card-actions .upgrade-check.has-upgrade:hover {
+  border-color: var(--ok);
+  color: #fff;
+  background: color-mix(in srgb, var(--ok) 38%, rgba(23, 29, 37, .94));
+}
+.media-card-actions .upgrade-check.checking { border-color: rgba(255, 255, 255, .1); color: var(--text); cursor: progress; }
+.upgrade-check.checking::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 2px;
+  border-radius: inherit;
+  background: conic-gradient(from var(--upgrade-check-turn), transparent 0 35%, var(--accent) 80%, color-mix(in srgb, var(--accent) 45%, #fff) 99%, transparent 100%);
+  /* Only the ring: the gradient shows in the padding, not over the icon. */
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: upgrade-check-trace .9s linear infinite;
+  pointer-events: none;
+}
+.media-card-actions .upgrade-check.nothing-found {
+  border-color: var(--err);
+  color: var(--err);
+  background: color-mix(in srgb, var(--err) 24%, rgba(23, 29, 37, .94));
+}
+@media (prefers-reduced-motion: reduce) {
+  .upgrade-check.checking::after { animation-duration: 2.4s; }
+}
+
+/* The upgrade a library card linked to, marked for a moment on arrival. */
+@keyframes upgrade-focus-fade { from { background-color: color-mix(in srgb, var(--accent) 26%, transparent); } }
+.new-media-row.upgrade-focused > :is(.upgrade-v2-current, .upgrade-v2-change) { animation: upgrade-focus-fade 2.6s ease-out; }

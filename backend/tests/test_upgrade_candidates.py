@@ -681,6 +681,11 @@ def test_show_season_pack_must_match_highest_quality_and_wait_until_season_compl
     assert rows[0]["current_release_name"] == "Pack.Show.S01E01.2160p.WEB-DL.x264-GRP"
     assert "season_pack" in rows[0]["upgrade_types"]
     assert rows[0]["execution_eligible"] is True
+    # The show is named, so its card in Shows can tell it has an upgrade.
+    show_id = client.get("/api/v1/shows").json()
+    show_id = (show_id["items"] if isinstance(show_id, dict) else show_id)[0]["id"]
+    assert rows[0]["show_id"] == show_id
+    assert rows[0]["movie_id"] is None
 
     async def mark_future() -> None:
         async with db_session.async_session_factory() as db:

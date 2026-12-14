@@ -648,7 +648,7 @@
   .problem-evidence-grid { grid-template-columns: minmax(0, 1fr); }
   .tmdb-selection-bar { align-items: flex-start; flex-direction: column; }
   .detail-hero { align-items: flex-start; }
-  .media-card-actions { opacity: 1; }
+  .media-card-actions > .icon-button { opacity: 1; }
 }
 @media (max-width: 560px) {
   .detail-hero { flex-direction: column; padding: var(--s4); }

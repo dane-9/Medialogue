@@ -46,6 +46,8 @@ class UpgradeCandidateResponse(BaseModel):
     media_type: MediaType
     movie_id: UUID | None = None
     season_id: UUID | None = None
+    #: The show a season's upgrade belongs to, so a show card can find it.
+    show_id: UUID | None = None
     media_title: str
     media_year: int | None = None
     #: TMDB id of the movie or show, for the identity card on the row.

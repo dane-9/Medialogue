@@ -12,6 +12,7 @@ function mapUpgradeCandidate(value: UpgradeCandidateDto): UpgradeCandidate {
     mediaType: value.media_type,
     movieId: value.movie_id ?? undefined,
     seasonId: value.season_id ?? undefined,
+    showId: value.show_id ?? undefined,
     mediaTitle: value.media_title,
     mediaYear: value.media_year ?? undefined,
     seasonNumber: value.season_number ?? undefined,

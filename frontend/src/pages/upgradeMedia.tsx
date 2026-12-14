@@ -6,6 +6,7 @@ import { badgeColor } from '../lib/badgeColor'
 import { formatAge } from '../lib/age'
 import { diffReleaseTokens } from '../lib/releaseTokens'
 import { candidateFormatReasons, shareCombinedDynamicRangeReasons, upgradeTokenReason, UPGRADE_REASON_SCORE } from '../lib/upgradeTokenReason'
+import { useSearchParams } from 'react-router-dom'
 import { filterUpgrades, loadUpgradeFilters, saveUpgradeFilters, upgradeFilterSections, type UpgradeFilterKey, type UpgradeFilters } from '../lib/upgradeFilters'
 import { formatBytes, ReleaseResults } from '../components/ReleaseResults'
 import { ReleaseSourcePill } from '../components/ReleaseSourcePill'
@@ -194,6 +195,11 @@ export function UpgradeMediaPage() {
   const [status, setStatus] = useState<UpgradeStatus>('ready')
   const [statusChosen, setStatusChosen] = useState(false)
   const [filters, setFilters] = useState<UpgradeFilters>(loadUpgradeFilters)
+  // A title's upgrade button in Movies or Shows links here with ?focus=<id>.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const focusId = searchParams.get('focus') ?? ''
+  const [listFresh, setListFresh] = useState(false)
+  const [highlightId, setHighlightId] = useState('')
   useEffect(() => { saveUpgradeFilters(filters) }, [filters])
   const toggleFilter = (key: UpgradeFilterKey, value: string) => setFilters((current) => {
     const picked = current[key] ?? []
@@ -213,6 +219,7 @@ export function UpgradeMediaPage() {
         rememberList('upgradeMedia', nextItems)
         setItems(nextItems)
         setLoading(false)
+        setListFresh(true)
         if (!prune) return
         // Move exclusions saved by row id to the title key. Keep a title's
         // exclusion until two reads in a row leave it out.
@@ -499,6 +506,34 @@ export function UpgradeMediaPage() {
   // Everything below acts on what is shown, so a filter also narrows the
   // profile bar and the batch upgrade.
   const rows = useMemo(() => filterUpgrades(folderItems, filters), [folderItems, filters])
+
+  // Opens on the linked upgrade: its status, its folder, and the filters
+  // cleared if they would hide it. Waits for a fresh read, since the upgrade
+  // may be newer than the list remembered from the last visit.
+  useEffect(() => {
+    if (!focusId || !listFresh) return
+    setSearchParams((current) => { const next = new URLSearchParams(current); next.delete('focus'); return next }, { replace: true })
+    const item = items.find((entry) => entry.id === focusId && entry.executionState !== 'completed')
+    if (!item) { setMessage('That upgrade is no longer in Upgrade Media.'); return }
+    const itemStatus = upgradeStatusOf(item)
+    const itemRoot = item.rootName ?? 'Unknown folder'
+    setStatus(itemStatus)
+    setStatusChosen(true)
+    setSelectedRoot(itemRoot)
+    const sameFolder = items.filter((entry) => entry.executionState !== 'completed' && upgradeStatusOf(entry) === itemStatus && (entry.rootName ?? 'Unknown folder') === itemRoot)
+    if (!filterUpgrades(sameFolder, filters).includes(item)) setFilters({})
+    setHighlightId(item.id)
+  }, [focusId, listFresh, items])
+  // Brought into view once it is rendered, and marked for a moment.
+  useEffect(() => {
+    if (!highlightId) return
+    const frame = window.requestAnimationFrame(() => {
+      // The row itself has no box (display: contents), so its first cell scrolls.
+      document.querySelector(`[data-candidate-id="${CSS.escape(highlightId)}"] > *`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    })
+    const timer = window.setTimeout(() => setHighlightId(''), 2600)
+    return () => { window.cancelAnimationFrame(frame); window.clearTimeout(timer) }
+  }, [highlightId])
   const filterSections = useMemo(() => upgradeFilterSections(folderItems, filters), [folderItems, filters])
 
   // The checkboxes decide what the bar acts on, for the profile exactly as for
@@ -710,7 +745,7 @@ export function UpgradeMediaPage() {
               <UpgradePill facts={item} />
               <span className="release-pill release-pill-indexer" style={indexerBadge ? { color: indexerBadge.text, borderColor: indexerBadge.border, background: indexerBadge.background } : undefined}><i>Indexer</i>{item.indexerName}</span>
             </span>
-            return <div className="new-media-row" key={item.id}>
+            return <div className={`new-media-row ${highlightId === item.id ? 'upgrade-focused' : ''}`} key={item.id} data-candidate-id={item.id}>
               <div className={`new-media-folder-cell upgrade-v2-current ${active ? 'active' : ''} ${blocked ? 'excluded' : ''} ${running ? 'replacing' : ''}`} onClick={open}>
                 <button
                   type="button"

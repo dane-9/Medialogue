@@ -53,7 +53,10 @@ export interface PlexConfiguration {
 }
 
 export interface Movie {
+  /** The resource id the routes use: the TMDB id, or the internal id. */
   id: string
+  /** The database id, which upgrades and other records refer to. */
+  internalId?: string
   libraryId?: string
   title: string
   year: number
@@ -479,6 +482,8 @@ export interface UpgradeCandidate {
   mediaType: 'movies' | 'shows'
   movieId?: string
   seasonId?: string
+  /** The show a season's upgrade belongs to. */
+  showId?: string
   mediaTitle: string
   mediaYear?: number
   tmdbId?: number

@@ -31,6 +31,8 @@ import { reuseUnchanged } from '../lib/reuseUnchanged'
 import { VirtualGrid, useVirtualRows } from '../components/VirtualList'
 import type { EpisodeOrdering, Library, MediaProfileSettings, QualityDefinition, QualityProfile, Show, Season, Episode, EpisodeMedia } from '../types'
 import { MonitorMark, Page, PosterImage, QbitStatusBadge, defaultProfileLabel, formatEvidenceDate, libraryListEvents, useLiveLibraryRefresh } from './shared'
+import { useUpgradeTargets } from '../lib/upgradeTargets'
+import { UpgradeCheckButton, type UpgradeCheckOutcome } from '../components/UpgradeCheckButton'
 
 const seasonName = (season: Season) => season.title || (season.seasonNumber === 0 ? 'Specials' : `Season ${season.seasonNumber}`)
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path
@@ -49,7 +51,6 @@ export function ShowsPage({ library }: { library?: Library } = {}) {
   const [loading, setLoading] = useState(() => cachedList(`shows:${libraryId}:title`) === undefined)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
-  const [cardBusy, setCardBusy] = useState<string | null>(null)
   const [context, setContext] = useState<{ x: number; y: number } | null>(null)
   const [removing, setRemoving] = useState<string[] | null>(null)
   const [removeToBlocklist, setRemoveToBlocklist] = useState(false)
@@ -95,18 +96,23 @@ export function ShowsPage({ library }: { library?: Library } = {}) {
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not change Specials counting.') }
     finally { setSpecialsBusy(false) }
   }
-  const checkShowForUpgradeNow = async (show: Show) => {
-    setCardBusy(show.id); setMessage('')
+  const { targets: upgradeTargets, reload: reloadUpgradeTargets } = useUpgradeTargets('shows')
+  // The button shows how the check went, so only a failure needs words.
+  const checkShowForUpgradeNow = async (show: Show): Promise<UpgradeCheckOutcome> => {
     try {
       const accepted = await upgradesApi.searchUpgrades({ showId: show.id })
-      setMessage(`Checking ${show.title} for upgrades…`)
       const [job] = await systemApi.waitForJobs([accepted.jobId])
-      const found = Number(job?.summary?.candidates_found ?? 0)
-      if (job?.state === 'completed') setMessage(found ? `${found} upgrade ${found === 1 ? 'candidate' : 'candidates'} found for ${show.title}. Review ${found === 1 ? 'it' : 'them'} in Upgrade Media.` : `No upgrade found for ${show.title}.`)
-      else setMessage(`Upgrade check for ${show.title} ${job?.state ?? 'failed'}. Check Tasks for details.`)
+      if (job?.state !== 'completed') {
+        setMessage(`Upgrade check for ${show.title} ${job?.state ?? 'failed'}. Check Tasks for details.`)
+        return 'failed'
+      }
+      // Found means Upgrade Media now lists a season of it, which the button links to.
+      const targets = await reloadUpgradeTargets()
+      return targets?.has(show.internalId ?? show.id) ? 'found' : 'none'
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : `Could not check ${show.title} for upgrades.`)
-    } finally { setCardBusy(null) }
+      return 'failed'
+    }
   }
   // Cards are memoised, so they get one stable handler that always calls the
   // latest version of the action.
@@ -132,7 +138,7 @@ export function ShowsPage({ library }: { library?: Library } = {}) {
     <div className="toolbar"><div className="search-field"><Icon name="search" size={16} /><Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search ${items.length} ${items.length === 1 ? 'show' : 'shows'}, ${totalEpisodes} ${totalEpisodes === 1 ? 'episode' : 'episodes'}…`} /></div><Tooltip asChild content={countSpecials ? 'Specials count toward episode totals. Click to exclude them.' : 'Specials are excluded from episode totals. Click to include them.'}><button type="button" className={`filter-chip library-specials-toggle ${countSpecials ? 'active' : ''}`} aria-pressed={countSpecials} disabled={specialsBusy} onClick={() => void toggleSpecials()}><Icon name={countSpecials ? 'check' : 'close'} size={12} />Specials</button></Tooltip><SelectionBar count={selected.size} total={filtered.length} noun="show" onSelectAll={selectAll} onClear={clear} /><div className="toolbar-spacer" /><Select className="library-control" selectedPrefix="SORT" aria-label="Sort shows" value={sort} onChange={(event) => setSort(event.target.value)}><option value="title">Title A–Z</option><option value="-title">Title Z–A</option><option value="year">Year oldest</option><option value="-year">Year newest</option><option value="missing">Missing fewest</option><option value="-missing">Missing most</option><option value="problems">Problems fewest</option><option value="-problems">Problems most</option><option value="-last_observed">Last observed newest</option><option value="last_observed">Last observed oldest</option></Select><LibraryFilterMenu ariaLabel="Filter shows" value={filter} builtIn={['All', 'Missing', 'Problems', 'Unmonitored', 'Present']} custom={customFilters.filters} onChange={setFilter} onManage={() => setFiltersOpen(true)} /><div className="view-toggle"><button className={view === 'cards' ? 'selected' : ''} onClick={() => { setView('cards'); window.localStorage.setItem('medialogue.shows.view', 'cards') }} aria-label="Card view"><Icon name="grid" size={16} /></button><button className={view === 'table' ? 'selected' : ''} onClick={() => { setView('table'); window.localStorage.setItem('medialogue.shows.view', 'table') }} aria-label="Table view"><Icon name="list" size={16} /></button></div></div>
     {message && <div className="settings-note"><Icon name="info" size={16} /><span>{message}</span></div>}
     {error && <EmptyState title="Could not load Shows" detail={error} />}
-    {!error && !loading && (view === 'cards' ? <VirtualGrid className="media-grid show-grid" items={filtered} itemKey={(show) => show.id} renderItem={(show) => <ShowCard show={show} selected={selected.has(show.id)} onToggle={toggleSelected} onContext={openContext} busy={cardBusy === show.id} onCheckUpgrade={checkShowForUpgrade} />} /> : <ShowTable items={filtered} selected={selected} onToggle={toggleSelected} onSelectAll={selectAll} onClear={clear} onContext={openContext} />)}
+    {!error && !loading && (view === 'cards' ? <VirtualGrid className="media-grid show-grid" items={filtered} itemKey={(show) => show.id} renderItem={(show) => <ShowCard show={show} selected={selected.has(show.id)} onToggle={toggleSelected} onContext={openContext} upgradeId={upgradeTargets.get(show.internalId ?? show.id)} onCheckUpgrade={checkShowForUpgrade} />} /> : <ShowTable items={filtered} selected={selected} onToggle={toggleSelected} onSelectAll={selectAll} onClear={clear} onContext={openContext} />)}
     {context && <><div className="context-dismiss-layer" onClick={() => setContext(null)} onContextMenu={(event) => { event.preventDefault(); setContext(null) }} /><LibraryContextMenu position={context} count={selected.size} noun="show" onRemove={() => { setRemoveToBlocklist(false); setRemoving([...selected]); setContext(null) }} onBlocklist={() => { setRemoveToBlocklist(true); setRemoving([...selected]); setContext(null) }} onClear={() => { clear(); setContext(null) }} /></>}
     {filtersOpen && <CustomFiltersModal mediaType="shows" noun="shows" filters={customFilters.filters} fields={showFilterFields} items={items} onChanged={customFilters.setFilters} onApply={setFilter} onClose={() => setFiltersOpen(false)} />}
     {removing && <RemoveTitlesModal kind="show" ids={removing} blocklist={removeToBlocklist} onClose={() => setRemoving(null)} onDone={(text) => { setRemoving(null); clear(); setMessage(text); void load(false) }} />}
@@ -168,11 +174,10 @@ function ShowTable({ items, selected, onToggle, onSelectAll, onClear, onContext 
   })}{rows.after}</tbody></table></Panel>
 }
 
-const ShowCard = memo(function ShowCard({ show, selected, onToggle, onContext, busy, onCheckUpgrade }: { show: Show; selected: boolean; onToggle: (id: string, modifiers?: SelectionModifiers) => void; onContext: (event: React.MouseEvent, id: string) => void; busy: boolean; onCheckUpgrade: (show: Show) => Promise<void> }) {
+const ShowCard = memo(function ShowCard({ show, selected, onToggle, onContext, upgradeId, onCheckUpgrade }: { show: Show; selected: boolean; onToggle: (id: string, modifiers?: SelectionModifiers) => void; onContext: (event: React.MouseEvent, id: string) => void; upgradeId?: string; onCheckUpgrade: (show: Show) => Promise<UpgradeCheckOutcome> }) {
   const plexAvailable = usePlexAvailable()
   const percent = show.episodesTotal ? Math.round((show.episodesPresent / show.episodesTotal) * 100) : 0
-  const checkUpgrade = (event: React.MouseEvent) => { event.preventDefault(); event.stopPropagation(); void onCheckUpgrade(show) }
-  return <article className={`media-card ${selected ? 'media-selected' : ''} ${needsAttention(show.status) ? 'media-attention' : ''}`} onContextMenu={(event) => onContext(event, show.id)}><SelectCheck checked={selected} label={show.title} onToggle={(modifiers) => onToggle(show.id, modifiers)} /><Link className="media-card-link" to={`/shows/${show.id}`} onMouseDown={(event) => { if (event.shiftKey) event.preventDefault() }} onClick={(event) => { if (event.ctrlKey || event.metaKey || event.shiftKey) { event.preventDefault(); onToggle(show.id, event) } }}><div className={`poster poster-${show.id} ${show.poster ? 'poster-has-image' : 'poster-empty'}`}><PosterImage reference={show.poster} title={show.title} size="w342" />{!show.poster && <span className="poster-fallback-title">{show.title}</span>}<span className="poster-marks"><span className="media-card-actions" aria-label={`Actions for ${show.title}`}><Tooltip asChild content="Check for Upgrade"><button className="icon-button" aria-label={`Check ${show.title} for upgrades`} disabled={busy} onClick={checkUpgrade}><Icon name="upgrade-media" size={13} /></button></Tooltip></span><MonitorMark monitored={show.monitored !== false} /></span></div><div className="media-card-body"><div className="media-card-meta"><QbitStatusBadge status={show.torrentStatus} compact />{plexAvailable && <Tooltip content={`Plex ${show.plex}`}><Badge tone={statusTone(show.plex)} className="media-card-secondary-badge">Plex</Badge></Tooltip>}</div><div className="media-card-title"><strong>{show.title}</strong><span>{show.year || 'Year unknown'}</span></div>{/* The count and its completeness are one fact, so they are one control: the
+  return <article className={`media-card ${selected ? 'media-selected' : ''} ${needsAttention(show.status) ? 'media-attention' : ''}`} onContextMenu={(event) => onContext(event, show.id)}><SelectCheck checked={selected} label={show.title} onToggle={(modifiers) => onToggle(show.id, modifiers)} /><Link className="media-card-link" to={`/shows/${show.id}`} onMouseDown={(event) => { if (event.shiftKey) event.preventDefault() }} onClick={(event) => { if (event.ctrlKey || event.metaKey || event.shiftKey) { event.preventDefault(); onToggle(show.id, event) } }}><div className={`poster poster-${show.id} ${show.poster ? 'poster-has-image' : 'poster-empty'}`}><PosterImage reference={show.poster} title={show.title} size="w342" />{!show.poster && <span className="poster-fallback-title">{show.title}</span>}<span className="poster-marks"><span className="media-card-actions" aria-label={`Actions for ${show.title}`}><UpgradeCheckButton title={show.title} candidateId={upgradeId} check={() => onCheckUpgrade(show)} /></span><MonitorMark monitored={show.monitored !== false} /></span></div><div className="media-card-body"><div className="media-card-meta"><QbitStatusBadge status={show.torrentStatus} compact />{plexAvailable && <Tooltip content={`Plex ${show.plex}`}><Badge tone={statusTone(show.plex)} className="media-card-secondary-badge">Plex</Badge></Tooltip>}</div><div className="media-card-title"><strong>{show.title}</strong><span>{show.year || 'Year unknown'}</span></div>{/* The count and its completeness are one fact, so they are one control: the
                   pill fills to the proportion present and is coloured by whether any
                   are missing. A separate bar repeated what the numbers already said. */}
               <div className={`episode-progress ${percent === 100 ? 'complete' : 'incomplete'}`} title={`${show.episodesPresent} of ${show.episodesTotal} episodes present`}>

@@ -14793,6 +14793,18 @@
             ],
             "title": "Selected Download Client Name"
           },
+          "show_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Id"
+          },
           "size": {
             "anyOf": [
               {

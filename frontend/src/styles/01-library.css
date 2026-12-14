@@ -309,10 +309,12 @@
 .media-card-actions {
   display: flex;
   gap: var(--s1);
-  opacity: 0;
-  transition: opacity .12s;
 }
-.media-card:hover .media-card-actions, .media-card:focus-within .media-card-actions { opacity: 1; }
+/* Each button fades in on its own, so one with news to show (an upgrade
+   waiting, a check running) can stay while the others wait for the hover. */
+.media-card-actions > .icon-button { opacity: 0; transition: opacity .12s, color .15s, border-color .15s, background .15s; }
+.media-card:hover .media-card-actions > .icon-button, .media-card:focus-within .media-card-actions > .icon-button,
+.media-card-actions > .upgrade-check:is(.has-upgrade, .checking, .nothing-found) { opacity: 1; }
 /* Same box as the monitor mark in the opposite corner, so the two corners of a
    card carry controls of one size. */
 .media-card-actions .icon-button { width: 22px; height: 22px; border: 1px solid rgba(255,255,255,.14); }

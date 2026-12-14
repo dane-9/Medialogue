@@ -8144,6 +8144,8 @@ export interface components {
             selected_download_client_id?: string | null;
             /** Selected Download Client Name */
             selected_download_client_name?: string | null;
+            /** Show Id */
+            show_id?: string | null;
             /** Size */
             size?: number | null;
             /** Submitted At */

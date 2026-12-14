@@ -283,6 +283,7 @@ def _build_response(
     release_folder: str | None = None
     current_edition: str | None = None
     movie_has_multiple_editions = False
+    show_id: UUID | None = None
     profile_media_type = row.media_type
     profile_entity_id: UUID | None = None
     release_ids = _release_ids(row)
@@ -306,6 +307,7 @@ def _build_response(
         season = found.seasons.get(row.season_id) if row.season_id else None
         show = found.shows.get(season.show_id) if season is not None else None
         if show is not None:
+            show_id = show.id
             profile_entity_id = show.id
             media_title = show.title
             media_year = show.year
@@ -381,6 +383,7 @@ def _build_response(
         media_type=row.media_type,
         movie_id=row.movie_id,
         season_id=row.season_id,
+        show_id=show_id,
         media_title=media_title,
         media_year=media_year,
         tmdb_id=tmdb_id,
