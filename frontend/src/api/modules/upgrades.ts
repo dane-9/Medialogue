@@ -42,6 +42,7 @@ function mapUpgradeCandidate(value: UpgradeCandidateDto): UpgradeCandidate {
     seeders: value.seeders ?? undefined,
     leechers: value.leechers ?? undefined,
     publishedAt: value.published_at ?? undefined,
+    snoozedUntil: value.snoozed_until ?? undefined,
     currentReleases: (value.current_releases ?? []).map((release) => ({
       id: release.release_id,
       name: release.release_name,
@@ -213,6 +214,14 @@ export const upgradesApi = {
       body: { download_client_id: downloadClientId, category: category || null, delete_old_media: deleteOldMedia },
     })),
   ),
+  /** Set a title's upgrade aside; it comes back on its own when the days are up. */
+  snoozeUpgrade: async (candidateId: string, days = 30) => (await openApiData(openApiClient.POST('/api/v1/upgrade-candidates/{candidate_id}/snooze', {
+    params: { path: { candidate_id: candidateId } },
+    body: { days },
+  }))).snoozed_until,
+  unsnoozeUpgrade: (candidateId: string) => openApiData(openApiClient.DELETE('/api/v1/upgrade-candidates/{candidate_id}/snooze', {
+    params: { path: { candidate_id: candidateId } },
+  })),
   markNotAnUpgrade: (candidateId: string) => openApiData(openApiClient.POST('/api/v1/upgrade-candidates/{candidate_id}/not-an-upgrade', {
     params: { path: { candidate_id: candidateId } },
   })),

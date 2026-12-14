@@ -427,3 +427,8 @@
 /* The upgrade a library card linked to, marked for a moment on arrival. */
 @keyframes upgrade-focus-fade { from { background-color: color-mix(in srgb, var(--accent) 26%, transparent); } }
 .new-media-row.upgrade-focused > :is(.upgrade-v2-current, .upgrade-v2-change) { animation: upgrade-focus-fade 2.6s ease-out; }
+
+/* Snooze: the rail stacks its two buttons; a snoozed row's says so in blue. */
+.upgrade-v3-rail { align-content: center; gap: var(--s1); }
+.upgrade-v3-rail .icon-button.upgrade-snoozed { border-color: var(--accent-line); color: var(--accent-text); background: var(--accent-soft); }
+.upgrade-snooze-pill { display: inline-flex; align-items: center; gap: 4px; border-color: var(--accent-line); color: var(--accent-text); }

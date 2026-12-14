@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, field
 from pathlib import PurePath, PurePosixPath
 
@@ -44,6 +44,7 @@ from app.models.domain import (
     Torrent,
     TorrentClientObservation,
     UpgradeCandidate,
+    UpgradeSnooze,
 )
 from app.parser import parse_release
 from app.services.format_breakdown import comparison_formats_many
@@ -62,6 +63,8 @@ from app.schemas.upgrades import (
     UpgradeQualityProfileBulkUpdate,
     UpgradeQualityProfileUpdateResponse,
     UpgradeSearchResponse,
+    UpgradeSnoozeRequest,
+    UpgradeSnoozeResponse,
     NotAnUpgradeResponse,
     UpgradeSearchResultResponse,
     UpgradeSearchNowResponse,
@@ -141,6 +144,8 @@ class _Lookups:
     formats: dict[UUID, tuple[list[dict], list[dict]]] = field(default_factory=dict)
     #: Movie or show -> the qBittorrent category of its media folder.
     title_categories: dict[UUID, str | None] = field(default_factory=dict)
+    #: Target key -> the date its snooze runs out, for snoozes still running.
+    snoozes: dict[str, datetime] = field(default_factory=dict)
 
 
 async def _lookups(db: AsyncSession, rows: list[UpgradeCandidate], snapshots: list[dict[str, Any]]) -> _Lookups:
@@ -230,7 +235,25 @@ async def _lookups(db: AsyncSession, rows: list[UpgradeCandidate], snapshots: li
     found.indexer_colors = {item.id: item.color for item in get_integration_config_store().list_indexers()}
     formats = await comparison_formats_many(db, snapshots)
     found.formats = {row.id: pair for row, pair in zip(rows, formats)}
+    found.snoozes = await _active_snoozes(db)
     return found
+
+
+def _aware(value: datetime) -> datetime:
+    """SQLite hands back naive datetimes; they were stored in UTC."""
+
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+async def _active_snoozes(db: AsyncSession) -> dict[str, datetime]:
+    """Snoozes still running, by target key. Few enough to read whole."""
+
+    now = datetime.now(timezone.utc)
+    return {
+        snooze.target_key: until
+        for snooze in await db.scalars(select(UpgradeSnooze))
+        if (until := _aware(snooze.snoozed_until)) > now
+    }
 
 
 def _current_size(row: UpgradeCandidate, found: _Lookups) -> int | None:
@@ -418,6 +441,7 @@ def _build_response(
         seeders=row.seeders,
         leechers=row.leechers,
         published_at=row.published_at,
+        snoozed_until=found.snoozes.get(row.target_key) if row.target_key else None,
         upgrade_types=list(row.upgrade_types or []),
         added_custom_formats=[dict(value) for value in row.added_custom_formats or []],
         current_releases=[
@@ -754,6 +778,53 @@ async def mark_not_an_upgrade(
     return NotAnUpgradeResponse(next_title=str(following["title"]) if following else None)
 
 
+@router.post("/upgrade-candidates/{candidate_id}/snooze", response_model=UpgradeSnoozeResponse)
+async def snooze_upgrade(
+    candidate_id: UUID,
+    payload: UpgradeSnoozeRequest | None = None,
+    _: object = Depends(require_csrf),
+    db: AsyncSession = Depends(get_db),
+) -> UpgradeSnoozeResponse:
+    """Set this title's upgrade aside for a while. Searches go on; it is only left out of the queue."""
+
+    row = await db.get(UpgradeCandidate, candidate_id)
+    if row is None or not row.target_key:
+        raise AppError("NOT_FOUND", "Upgrade candidate was not found.", status_code=404)
+    if row.execution_state not in {None, "failed"}:
+        raise AppError("UPGRADE_ALREADY_STARTED", "This upgrade has already started.", status_code=409)
+    days = (payload or UpgradeSnoozeRequest()).days
+    until = datetime.now(timezone.utc) + timedelta(days=days)
+    snooze = await db.get(UpgradeSnooze, row.target_key)
+    if snooze is None:
+        db.add(UpgradeSnooze(target_key=row.target_key, snoozed_until=until))
+    else:
+        snooze.snoozed_until = until
+    await create_event(
+        db, "upgrade.snoozed", entity_type="upgrade_candidate", entity_id=row.id,
+        message=f"The upgrade to {row.title} was snoozed for {days} days.",
+        details={"candidate_id": str(row.id), "title": row.title, "days": days, "until": until.isoformat()},
+    )
+    await db.commit()
+    return UpgradeSnoozeResponse(snoozed_until=until)
+
+
+@router.delete("/upgrade-candidates/{candidate_id}/snooze", status_code=status.HTTP_204_NO_CONTENT)
+async def unsnooze_upgrade(
+    candidate_id: UUID,
+    _: object = Depends(require_csrf),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Bring a snoozed upgrade back into the queue now."""
+
+    row = await db.get(UpgradeCandidate, candidate_id)
+    if row is None or not row.target_key:
+        raise AppError("NOT_FOUND", "Upgrade candidate was not found.", status_code=404)
+    snooze = await db.get(UpgradeSnooze, row.target_key)
+    if snooze is not None:
+        await db.delete(snooze)
+        await db.commit()
+
+
 @router.get("/upgrade-candidates/history", response_model=list[MediaHistoryItem])
 async def upgrade_history(_: AdminUser = Depends(require_admin), db: AsyncSession = Depends(get_db)) -> list[MediaHistoryItem]:
     """Finished upgrades, newest first."""
@@ -781,6 +852,7 @@ async def count_upgrade_candidates(
             .options(load_only(
                 UpgradeCandidate.movie_id, UpgradeCandidate.season_id, UpgradeCandidate.media_type,
                 UpgradeCandidate.current_release_ids, UpgradeCandidate.title, UpgradeCandidate.execution_state,
+                UpgradeCandidate.target_key,
                 raiseload=True,
             ))
             .where(
@@ -791,6 +863,9 @@ async def count_upgrade_candidates(
         )
     ).tuples().all()
     replacing = await _titles_in_replace_media(db) if pending else set()
+    # A snoozed upgrade is a decision already made, for now.
+    snoozed = set(await _active_snoozes(db)) if pending else set()
+    pending = [(row, candidate) for row, candidate in pending if row.target_key not in snoozed]
     # The same edition check the list applies: a different edition cannot be started.
     editions: dict[UUID, str | None] = {}
     for chunk in _in_chunks({ids[0] for row, _ in pending if row.media_type == MediaType.MOVIES and (ids := _release_ids(row))}):

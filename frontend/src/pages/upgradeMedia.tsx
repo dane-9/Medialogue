@@ -7,6 +7,7 @@ import { formatAge } from '../lib/age'
 import { diffReleaseTokens } from '../lib/releaseTokens'
 import { candidateFormatReasons, shareCombinedDynamicRangeReasons, upgradeTokenReason, UPGRADE_REASON_SCORE } from '../lib/upgradeTokenReason'
 import { useSearchParams } from 'react-router-dom'
+import { upgradeSnoozed } from '../lib/upgradeTargets'
 import { filterUpgrades, loadUpgradeFilters, saveUpgradeFilters, upgradeFilterSections, type UpgradeFilterKey, type UpgradeFilters } from '../lib/upgradeFilters'
 import { formatBytes, ReleaseResults } from '../components/ReleaseResults'
 import { ReleaseSourcePill } from '../components/ReleaseSourcePill'
@@ -102,13 +103,18 @@ export function UpgradeCompare({ item, profile, children }: { item: UpgradeCompa
   </span>}>{children}</Tooltip>
 }
 
-type UpgradeStatus = 'ready' | 'in_progress' | 'attention'
+type UpgradeStatus = 'ready' | 'in_progress' | 'attention' | 'snoozed'
 
-const UPGRADE_STATUSES: { value: UpgradeStatus; label: string; icon: 'upgrade-media' | 'download' | 'alert'; tone: string; empty: string }[] = [
+const UPGRADE_STATUSES: { value: UpgradeStatus; label: string; icon: 'upgrade-media' | 'download' | 'alert' | 'clock'; tone: string; empty: string }[] = [
   { value: 'ready', label: 'Ready', icon: 'upgrade-media', tone: 'ok', empty: 'No upgrades are waiting to be started in this folder.' },
   { value: 'in_progress', label: 'In progress', icon: 'download', tone: 'blue', empty: 'No upgrades are downloading or being verified.' },
   { value: 'attention', label: 'Needs attention', icon: 'alert', tone: 'amber', empty: 'Nothing needs your attention.' },
+  { value: 'snoozed', label: 'Snoozed', icon: 'clock', tone: 'neutral', empty: 'No upgrades are snoozed in this folder.' },
 ]
+
+/** How long Snooze sets an upgrade aside. */
+const SNOOZE_DAYS = 30
+const snoozeDate = (value: string) => new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 
 /** A release name that may wrap only between its dotted words. */
 function breakableRelease(name: string) {
@@ -129,6 +135,7 @@ function upgradeStartable(item: UpgradeCandidate) {
 }
 
 function upgradeStatusOf(item: UpgradeCandidate): UpgradeStatus {
+  if (upgradeSnoozed(item)) return 'snoozed'
   if (!item.executionState || item.executionState === 'completed' || item.executionState === 'failed') return 'ready'
   if (item.executionState === 'handoff_attention' || item.executionState === 'cleanup_required') return 'attention'
   return 'in_progress'
@@ -384,6 +391,20 @@ export function UpgradeMediaPage() {
     setBusyId('')
   }
 
+  // Snoozing keeps the upgrade, out of the Ready list and the count, until the
+  // date; waking it brings it straight back.
+  const setSnoozed = async (item: UpgradeCandidate, snooze: boolean) => {
+    setReleaseMenu(null); setBusyId(item.id); setError(''); setMessage('')
+    try {
+      const until = snooze ? await upgradesApi.snoozeUpgrade(item.id, SNOOZE_DAYS) : undefined
+      if (!snooze) await upgradesApi.unsnoozeUpgrade(item.id)
+      setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, snoozedUntil: until } : entry))
+      setMessage(until ? `${item.mediaTitle} is snoozed until ${snoozeDate(until)}. Find it under Snoozed.` : `${item.mediaTitle} is back in Upgrade Media.`)
+      void loadLiveRef.current()
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not change the snooze.') }
+    finally { setBusyId('') }
+  }
+
   const markNotAnUpgrade = async (item: UpgradeCandidate) => {
     setReleaseMenu(null); setBusyId(item.id); setError(''); setMessage('')
     try {
@@ -479,13 +500,13 @@ export function UpgradeMediaPage() {
   // Grouped by media folder, like New Media: a candidate is read inside the
   // folder it belongs to rather than in one flat list across every root.
   const statusCounts = useMemo(() => {
-    const counts: Record<UpgradeStatus, number> = { ready: 0, in_progress: 0, attention: 0 }
+    const counts: Record<UpgradeStatus, number> = { ready: 0, in_progress: 0, attention: 0, snoozed: 0 }
     for (const item of items) if (item.executionState !== 'completed') counts[upgradeStatusOf(item)] += 1
     return counts
   }, [items])
   // Open on a status that has something, until the user picks one.
   const shownStatus: UpgradeStatus = statusChosen || statusCounts[status] ? status
-    : (['ready', 'attention', 'in_progress'] as UpgradeStatus[]).find((value) => statusCounts[value]) ?? 'ready'
+    : (['ready', 'attention', 'in_progress', 'snoozed'] as UpgradeStatus[]).find((value) => statusCounts[value]) ?? 'ready'
   const statusItems = useMemo(() => items.filter((item) => item.executionState !== 'completed' && upgradeStatusOf(item) === shownStatus), [items, shownStatus])
   const roots = useMemo(() => {
     const grouped = new Map<string, { name: string; mediaType: 'movies' | 'shows'; items: UpgradeCandidate[] }>()
@@ -742,6 +763,7 @@ export function UpgradeMediaPage() {
             // Seeds and size are columns level with the release name, under
             // their headers; the indexer sits below them on the score's line.
             const releaseFacts = <span className="upgrade-v2-facts">
+              {upgradeSnoozed(item) && <span className="release-pill upgrade-snooze-pill"><Icon name="clock" size={11} />Until {snoozeDate(item.snoozedUntil!)}</span>}
               <UpgradePill facts={item} />
               <span className="release-pill release-pill-indexer" style={indexerBadge ? { color: indexerBadge.text, borderColor: indexerBadge.border, background: indexerBadge.background } : undefined}><i>Indexer</i>{item.indexerName}</span>
             </span>
@@ -786,7 +808,7 @@ export function UpgradeMediaPage() {
                 className={`new-media-match-cell upgrade-v2-change ${active ? 'active' : ''} ${blocked ? 'excluded' : ''}`}
                 onContextMenu={upgradeStartable(item) ? (event) => {
                   event.preventDefault()
-                  setReleaseMenu({ item, x: Math.min(event.clientX, window.innerWidth - 177), y: Math.min(event.clientY, window.innerHeight - 50) })
+                  setReleaseMenu({ item, x: Math.min(event.clientX, window.innerWidth - 197), y: Math.min(event.clientY, window.innerHeight - 90) })
                 } : undefined}
               >
                 {/* Opposite the current release across the divide, only the
@@ -854,6 +876,13 @@ export function UpgradeMediaPage() {
                 {upgradeStartable(item) && <Tooltip asChild content="View all releases">
                   <button type="button" className="icon-button" aria-label={`View all releases for ${item.mediaTitle}`} onClick={() => void openResults(item)}><Icon name="search" size={15} /></button>
                 </Tooltip>}
+                {upgradeStartable(item) && (upgradeSnoozed(item)
+                  ? <Tooltip asChild content={`Snoozed until ${snoozeDate(item.snoozedUntil!)} · bring it back now`}>
+                    <button type="button" className="icon-button upgrade-snoozed" aria-label={`Unsnooze the upgrade for ${item.mediaTitle}`} disabled={busyId === item.id} onClick={() => void setSnoozed(item, false)}><Icon name="clock" size={15} /></button>
+                  </Tooltip>
+                  : <Tooltip asChild content={`Snooze for ${SNOOZE_DAYS} days`}>
+                    <button type="button" className="icon-button" aria-label={`Snooze the upgrade for ${item.mediaTitle} for ${SNOOZE_DAYS} days`} disabled={busyId === item.id} onClick={() => void setSnoozed(item, true)}><Icon name="clock" size={15} /></button>
+                  </Tooltip>)}
               </span>
             </div>
           })}
@@ -1018,6 +1047,7 @@ export function UpgradeMediaPage() {
     {releaseMenu && <>
       <div className="context-dismiss-layer" onClick={() => setReleaseMenu(null)} onContextMenu={(event) => { event.preventDefault(); setReleaseMenu(null) }} />
       <div className="download-menu" style={{ left: releaseMenu.x, top: releaseMenu.y }}>
+        <button type="button" className="download-menu-item tone-blue" disabled={busyId === releaseMenu.item.id} onClick={() => void setSnoozed(releaseMenu.item, !upgradeSnoozed(releaseMenu.item))}><Icon name="clock" size={13} />{upgradeSnoozed(releaseMenu.item) ? 'Unsnooze' : `Snooze for ${SNOOZE_DAYS} days`}</button>
         <button type="button" className="download-menu-item tone-red" disabled={busyId === releaseMenu.item.id} onClick={() => void markNotAnUpgrade(releaseMenu.item)}><Icon name="close" size={13} />Not an upgrade</button>
       </div>
     </>}

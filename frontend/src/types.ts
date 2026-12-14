@@ -518,6 +518,8 @@ export interface UpgradeCandidate {
   seeders?: number
   leechers?: number
   publishedAt?: string
+  /** Set aside until then (ISO date); absent when not snoozed, or no longer. */
+  snoozedUntil?: string
   upgradeTypes: UpgradeType[]
   addedCustomFormats: UpgradeCustomFormatImprovement[]
   currentReleases: UpgradeCurrentRelease[]

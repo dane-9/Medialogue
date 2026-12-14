@@ -14816,6 +14816,18 @@
             ],
             "title": "Size"
           },
+          "snoozed_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snoozed Until"
+          },
           "submitted_at": {
             "anyOf": [
               {
@@ -15535,6 +15547,33 @@
           "results"
         ],
         "title": "UpgradeSearchResultsResponse",
+        "type": "object"
+      },
+      "UpgradeSnoozeRequest": {
+        "properties": {
+          "days": {
+            "default": 30,
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Days",
+            "type": "integer"
+          }
+        },
+        "title": "UpgradeSnoozeRequest",
+        "type": "object"
+      },
+      "UpgradeSnoozeResponse": {
+        "properties": {
+          "snoozed_until": {
+            "format": "date-time",
+            "title": "Snoozed Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "snoozed_until"
+        ],
+        "title": "UpgradeSnoozeResponse",
         "type": "object"
       },
       "ValidationError": {
@@ -24728,6 +24767,102 @@
           }
         },
         "summary": "Search Upgrade Candidate Now",
+        "tags": [
+          "upgrade candidates"
+        ]
+      }
+    },
+    "/api/v1/upgrade-candidates/{candidate_id}/snooze": {
+      "delete": {
+        "description": "Bring a snoozed upgrade back into the queue now.",
+        "operationId": "unsnooze_upgrade_api_v1_upgrade_candidates__candidate_id__snooze_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Candidate Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unsnooze Upgrade",
+        "tags": [
+          "upgrade candidates"
+        ]
+      },
+      "post": {
+        "description": "Set this title's upgrade aside for a while. Searches go on; it is only left out of the queue.",
+        "operationId": "snooze_upgrade_api_v1_upgrade_candidates__candidate_id__snooze_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Candidate Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UpgradeSnoozeRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpgradeSnoozeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Snooze Upgrade",
         "tags": [
           "upgrade candidates"
         ]

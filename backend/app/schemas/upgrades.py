@@ -95,6 +95,9 @@ class UpgradeCandidateResponse(BaseModel):
     seeders: int | None = None
     leechers: int | None = None
     published_at: datetime | None = None
+    #: Set aside until then: Upgrade Media lists it under Snoozed, and it is
+    #: left out of the count. None when it is not snoozed, or no longer.
+    snoozed_until: datetime | None = None
     upgrade_types: list[Literal["quality", "custom_format", "season_pack", "repack", "proper", "revision", "replacement"]]
     added_custom_formats: list[dict[str, Any]]
     #: Every Custom Format that matched, per side, with what it contributed.
@@ -143,6 +146,15 @@ class UpgradeCandidateCount(BaseModel):
 
 class UpgradeSearchResponse(BaseModel):
     job_id: UUID
+
+
+class UpgradeSnoozeRequest(BaseModel):
+    #: How long to set it aside.
+    days: int = Field(default=30, ge=1, le=365)
+
+
+class UpgradeSnoozeResponse(BaseModel):
+    snoozed_until: datetime
 
 
 class UpgradeSearchResultResponse(BaseModel):

@@ -1128,6 +1128,21 @@ class TitleBlocklist(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class UpgradeSnooze(Base):
+    """A title (or season) whose upgrade is set aside until a date.
+
+    Keyed by the candidate's target key, which outlives the candidate row: a
+    search that drops the upgrade and a later one that finds it again still
+    find it snoozed. Past its date it no longer counts and is simply ignored.
+    """
+
+    __tablename__ = "upgrade_snoozes"
+
+    target_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    snoozed_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class IndexerTrackerHost(Base):
     """A tracker host an indexer's torrents announce to.
 

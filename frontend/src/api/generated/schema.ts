@@ -3103,6 +3103,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/upgrade-candidates/{candidate_id}/snooze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Snooze Upgrade
+         * @description Set this title's upgrade aside for a while. Searches go on; it is only left out of the queue.
+         */
+        post: operations["snooze_upgrade_api_v1_upgrade_candidates__candidate_id__snooze_post"];
+        /**
+         * Unsnooze Upgrade
+         * @description Bring a snoozed upgrade back into the queue now.
+         */
+        delete: operations["unsnooze_upgrade_api_v1_upgrade_candidates__candidate_id__snooze_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/upgrade-candidates/{candidate_id}/upgrade": {
         parameters: {
             query?: never;
@@ -8148,6 +8172,8 @@ export interface components {
             show_id?: string | null;
             /** Size */
             size?: number | null;
+            /** Snoozed Until */
+            snoozed_until?: string | null;
             /** Submitted At */
             submitted_at?: string | null;
             /** Target Key */
@@ -8406,6 +8432,22 @@ export interface components {
              * Format: date-time
              */
             searched_at: string;
+        };
+        /** UpgradeSnoozeRequest */
+        UpgradeSnoozeRequest: {
+            /**
+             * Days
+             * @default 30
+             */
+            days: number;
+        };
+        /** UpgradeSnoozeResponse */
+        UpgradeSnoozeResponse: {
+            /**
+             * Snoozed Until
+             * Format: date-time
+             */
+            snoozed_until: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -14640,6 +14682,70 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["UpgradeSearchNowResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    snooze_upgrade_api_v1_upgrade_candidates__candidate_id__snooze_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UpgradeSnoozeRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeSnoozeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unsnooze_upgrade_api_v1_upgrade_candidates__candidate_id__snooze_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

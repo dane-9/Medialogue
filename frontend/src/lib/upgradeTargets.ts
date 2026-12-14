@@ -3,6 +3,12 @@ import { upgradesApi } from '../api/modules/upgrades'
 import type { UpgradeCandidate } from '../types'
 import { useLiveRefresh } from './liveRefresh'
 
+/** Whether an upgrade is set aside for now: snoozed, and not started since. */
+export function upgradeSnoozed(item: Pick<UpgradeCandidate, 'snoozedUntil' | 'executionState'>, now = Date.now()) {
+  const startable = !item.executionState || item.executionState === 'failed'
+  return startable && Boolean(item.snoozedUntil) && Date.parse(item.snoozedUntil!) > now
+}
+
 /** Movie or show database id (not the TMDB-based resource id) → the candidate that stands for it in Upgrade Media. */
 export type UpgradeTargets = ReadonlyMap<string, string>
 
@@ -14,7 +20,7 @@ export type UpgradeTargets = ReadonlyMap<string, string>
 export function upgradeTargetsOf(rows: UpgradeCandidate[], mediaType: 'movies' | 'shows'): UpgradeTargets {
   const targets = new Map<string, string>()
   for (const row of rows) {
-    if (row.mediaType !== mediaType || row.executionState === 'completed') continue
+    if (row.mediaType !== mediaType || row.executionState === 'completed' || upgradeSnoozed(row)) continue
     const owner = mediaType === 'movies' ? row.movieId : row.showId
     if (owner && !targets.has(owner)) targets.set(owner, row.id)
   }
