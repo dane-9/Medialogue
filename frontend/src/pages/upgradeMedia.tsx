@@ -207,6 +207,9 @@ export function UpgradeMediaPage() {
   const focusId = searchParams.get('focus') ?? ''
   const [listFresh, setListFresh] = useState(false)
   const [highlightId, setHighlightId] = useState('')
+  // On a phone the filters fold away behind one button.
+  const [railOpen, setRailOpen] = useState(false)
+  const activeFilterCount = Object.values(filters).reduce((total, picked) => total + (picked?.length ?? 0), 0)
   useEffect(() => { saveUpgradeFilters(filters) }, [filters])
   const toggleFilter = (key: UpgradeFilterKey, value: string) => setFilters((current) => {
     const picked = current[key] ?? []
@@ -664,7 +667,10 @@ export function UpgradeMediaPage() {
       </div>
 
       <div className="downloads-layout replace-layout">
-      <aside className="downloads-rail" aria-label="Filter upgrades">
+      <button type="button" className={`rail-toggle ${railOpen ? 'open' : ''}`} aria-expanded={railOpen} aria-controls="upgrade-filters" onClick={() => setRailOpen((open) => !open)}>
+        <Icon name="sliders" size={14} />Filters{activeFilterCount ? <em>{activeFilterCount} on</em> : null}<Icon name="caret" size={11} />
+      </button>
+      <aside id="upgrade-filters" className={`downloads-rail ${railOpen ? '' : 'rail-collapsed'}`} aria-label="Filter upgrades">
         {filterSections.map((section) => <div className="downloads-rail-group" key={section.key}>
           <div className="downloads-rail-title replace-rail-title">
             <span>{section.title}</span>

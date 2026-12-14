@@ -49,44 +49,6 @@
     border-radius: var(--r-lg) var(--r-lg) 0 0;
     box-shadow: 0 -16px 40px rgba(0, 0, 0, .55);
   }
-
-  /* Upgrade and Replace Media: each title is a card. Current across the top,
-     then the upgrade or replacement beside its button. */
-  .upgrade-v2-filters { flex-direction: column; gap: var(--s3); }
-  .upgrade-v2-filters > * { min-width: 0; max-width: 100%; }
-  .upgrade-v2-status-group { order: 0; margin: 0; }
-  .upgrade-v2-status-group .new-media-roots-label { text-align: left; }
-  .upgrade-v2-status-group .new-media-roots { justify-content: flex-start; }
-  .replace-layout .downloads-rail-group { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }
-  .replace-layout .downloads-rail-group::-webkit-scrollbar { display: none; }
-  .replace-layout .downloads-rail-title { flex: none; }
-  .replace-layout .downloads-rail-item { flex: none; }
-
-  /* No gap before the button column, which showed as a dark stripe. */
-  .new-media-workspace.upgrade-v3 > .new-media-scroll { grid-template-columns: minmax(0, 1fr) auto; column-gap: 0; }
-  /* The list starts under the filters, not pushed down to fill the screen. */
-  .page > .replace-layout { flex: none; min-height: 0; align-content: start; }
-  .replace-layout > .downloads-main > .new-media-workspace { flex: none; min-height: 0; }
-  .upgrade-v3 > .new-media-scroll > .new-media-col-head.head-with-check { grid-column: 1 / -1; }
-  .upgrade-v3 > .new-media-scroll > .new-media-col-head:not(.head-with-check),
-  .upgrade-v3 .upgrade-v3-rail-head { display: none; }
-  .upgrade-v3 .upgrade-v2-empty { grid-column: 1 / -1; }
-  .upgrade-v3 .upgrade-v2-current { grid-column: 1 / -1; flex-wrap: wrap; row-gap: var(--s1); margin-top: var(--s2); border-top: 1px solid var(--line); border-bottom: 0; }
-  .upgrade-v3 .upgrade-v2-change { grid-column: 1; flex-wrap: wrap; row-gap: var(--s2); border-right: 0; }
-  .upgrade-v3 .upgrade-v2-change > .upgrade-v2-side { flex-basis: 100%; }
-  /* The release name wraps, so its line grows, and the button goes under it. */
-  .upgrade-v2-line { flex-wrap: wrap; row-gap: var(--s2); }
-  .upgrade-v2-line > .upgrade-v2-action { width: auto; height: auto; margin-left: 0; }
-  .upgrade-v2-line > .upgrade-v2-action .button { margin-block: 0; }
-  .upgrade-v3 .upgrade-v3-rail { grid-column: 2; align-self: stretch; padding: 0 var(--s2); border: 1px solid var(--line); border-top: 0; border-left: 0; background: var(--surface); }
-  .upgrade-v2-current > .new-media-match-copy.upgrade-v2-title { flex: 1 1 0; max-width: none; }
-  /* The release on disk goes under the title, left-aligned like it. */
-  .upgrade-v2-current > .upgrade-v2-side { flex-basis: 100%; min-width: 0; margin-left: 0; align-items: flex-start; text-align: left; }
-  .upgrade-v2-current .upgrade-v2-line { justify-content: flex-start; }
-  .upgrade-v2-side::before { display: none; }
-  .upgrade-v3 .upgrade-v2-current .upgrade-v2-release { text-align: left; }
-  .replace-v3 .upgrade-v2-title > .replace-lost { width: auto; }
-  .replace-lost-inner { max-width: 100%; }
 }
 
 @media (max-width: 900px) {
@@ -139,4 +101,158 @@
   .event-row-main { grid-template-columns: 18px auto minmax(0, 1fr) auto; row-gap: var(--s1); }
   .event-row-main > .event-body { grid-column: 2 / -1; grid-row: 2; }
   .event-row-actions { opacity: 1; }
+}
+
+/* The Filters button shows only on a phone, where the filter list folds away. */
+.rail-toggle { display: none; }
+
+@media (max-width: 900px) {
+  /* --------------------------------------------- Upgrade and Replace Media */
+  /* The status and folder pickers are slim chips in sideways rows, so the
+     list starts near the top of the screen instead of below two blocks of tiles. */
+  .upgrade-v2-filters { flex-direction: column; gap: var(--s2); }
+  .upgrade-v2-filters > * { min-width: 0; max-width: 100%; }
+  .upgrade-v2-status-group { order: 0; margin: 0; }
+  .upgrade-v2-status-group .new-media-roots-label { text-align: left; }
+  .upgrade-v2-status-group .new-media-roots { justify-content: flex-start; }
+  .upgrade-v2-filters .new-media-roots-label { margin-bottom: var(--s1); }
+  .upgrade-v2-filters .new-media-roots { gap: var(--s1); margin-bottom: 0; }
+  .upgrade-v2-filters .new-media-root { display: inline-flex; align-items: center; gap: var(--s2); min-width: 0; padding: 5px var(--s2); }
+  .upgrade-v2-filters .new-media-root .kind-box { width: 20px; height: 20px; }
+  .upgrade-v2-filters .new-media-root strong { font-size: var(--t-sm); }
+  .upgrade-v2-filters .new-media-root small { font-size: var(--t-micro); white-space: nowrap; }
+
+  /* Filters behind one button; Replace Media's reasons stay one sideways row. */
+  .rail-toggle {
+    display: flex; align-items: center; gap: var(--s2); width: 100%;
+    padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r-md);
+    color: var(--muted); background: var(--surface); font: 500 var(--t-sm) var(--sans);
+  }
+  .rail-toggle em { padding: 0 6px; border-radius: 999px; color: var(--accent-text); background: var(--accent-soft); font-style: normal; font-size: var(--t-micro); }
+  .rail-toggle > svg:last-child { margin-left: auto; transition: transform .15s; }
+  .rail-toggle.open > svg:last-child { transform: rotate(180deg); }
+  .downloads-rail.rail-collapsed { display: none; }
+  .replace-layout .downloads-rail-group { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+  .replace-layout .downloads-rail-group::-webkit-scrollbar { display: none; }
+  .replace-layout .downloads-rail-title { flex: none; }
+  .replace-layout .downloads-rail-item { flex: none; }
+  .page > .replace-layout { flex: none; min-height: 0; align-content: start; gap: var(--s2); }
+  .replace-layout > .downloads-main > .new-media-workspace { flex: none; min-height: 0; }
+
+  /* Each title is one card: the title with what is on disk now, then the
+     upgrade or replacement with its facts, then its button. */
+  .new-media-workspace.upgrade-v3 > .new-media-scroll { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); border: 0; background: none; }
+  .upgrade-v3 > .new-media-scroll > .new-media-col-head:not(.head-with-check),
+  .upgrade-v3 .upgrade-v3-rail-head { display: none; }
+  .upgrade-v3 > .new-media-scroll > .new-media-col-head.head-with-check { position: static; border: 1px solid var(--line); border-radius: var(--r-md); }
+  .upgrade-v3 .upgrade-v2-empty { grid-column: 1 / -1; }
+  .upgrade-v3 .new-media-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface);
+  }
+  .upgrade-v3 .new-media-row > * { border: 0; }
+
+  .upgrade-v3 .upgrade-v2-current {
+    display: grid; grid-column: 1 / -1; grid-template-columns: auto 40px minmax(0, 1fr);
+    align-items: start; gap: 2px var(--s2); min-height: 0; padding: var(--s2) var(--s3);
+  }
+  .upgrade-v3 .upgrade-v2-current > .new-media-check { grid-row: 1 / span 2; align-self: center; }
+  .upgrade-v3 .upgrade-v2-current > .new-media-poster { grid-row: 1 / span 2; width: 40px; height: 60px; }
+  .upgrade-v3 .upgrade-v2-current > .upgrade-v2-title { grid-column: 3; max-width: none; gap: 2px; }
+  .upgrade-v3 .upgrade-v2-title > strong { white-space: normal; font-size: var(--t-sm); line-height: 1.3; }
+  .upgrade-v3 .upgrade-v2-title > small { white-space: normal; font-size: var(--t-micro); }
+  .upgrade-v3 .upgrade-v2-title > .replace-lost { width: auto; }
+  .replace-lost-inner { max-width: 100%; flex-wrap: wrap; }
+  .replace-lost-message { white-space: normal; }
+  /* What is on disk now: one quiet line, the whole name a tap on the title away. */
+  .upgrade-v3 .upgrade-v2-current > .upgrade-v2-side { grid-column: 3; display: block; min-width: 0; margin: 0; text-align: left; }
+  .upgrade-v2-side::before { display: none; }
+  .upgrade-v3 .upgrade-v2-current .upgrade-v2-line { display: block; }
+  .upgrade-v3 .upgrade-v2-current .upgrade-v2-release {
+    display: block; overflow: hidden; color: var(--faint); font-size: var(--t-micro);
+    text-align: left; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .upgrade-v3 .upgrade-v2-current .upgrade-v2-release wbr { display: none; }
+  .upgrade-v3 .upgrade-v2-current .upgrade-v2-release::before { content: "Now: "; color: var(--muted); }
+  .upgrade-v3 .upgrade-v2-current .upgrade-v2-score { display: none; }
+  .upgrade-v3 .upgrade-v2-current > .new-media-state { grid-column: 3; justify-self: start; }
+
+  .upgrade-v3 .upgrade-v2-change { grid-column: 1; display: block; min-height: 0; padding: var(--s2) var(--s3) var(--s3); border-top: 1px solid var(--line); }
+  .upgrade-v3 .upgrade-v2-change > .upgrade-v2-side { display: grid; gap: var(--s2); margin: 0; }
+  .upgrade-v3 .upgrade-v2-change .upgrade-v2-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); }
+  .upgrade-v3 .upgrade-v2-change .upgrade-v2-release { flex-basis: 100%; font-size: var(--t-xs); line-height: 1.5; text-align: left; overflow-wrap: anywhere; white-space: normal; }
+  .upgrade-v3 .upgrade-v2-change .upgrade-fact,
+  .upgrade-v3 .upgrade-v2-change .upgrade-v2-seeds,
+  .upgrade-v3 .upgrade-v2-change .upgrade-v2-live { width: auto; min-width: 0; font-size: var(--t-micro); text-align: left; }
+  .upgrade-v3 .upgrade-v2-change .upgrade-v2-size { display: inline-flex; gap: var(--s1); }
+  .upgrade-v3 .upgrade-v2-change .upgrade-v2-line > .upgrade-v2-action { flex-basis: 100%; width: auto; height: auto; margin: var(--s1) 0 0; order: 10; }
+  .upgrade-v3 .upgrade-v2-change .upgrade-v2-action .button { width: 100%; justify-content: center; margin: 0; }
+  .upgrade-v3 .upgrade-v2-meta { flex-wrap: wrap; justify-content: flex-start; gap: var(--s1) var(--s2); }
+  .upgrade-v3 .upgrade-v2-meta .upgrade-v2-facts { flex-wrap: wrap; justify-content: flex-start; }
+  .upgrade-v3 .upgrade-v2-problem { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4; }
+  .upgrade-v3 .upgrade-v2-bar { flex-basis: 100%; order: 5; }
+
+  /* Its buttons (all releases, snooze) stand at the right of the upgrade. */
+  .upgrade-v3 .upgrade-v3-rail { grid-column: 2; display: flex; flex-direction: column; justify-content: flex-start; gap: var(--s1); padding: var(--s2) var(--s2) 0 0; border-top: 1px solid var(--line); }
+  .upgrade-v3 .upgrade-v3-rail:empty { display: none; }
+  .upgrade-v3 .new-media-row:has(.upgrade-v3-rail:empty) > .upgrade-v2-change { grid-column: 1 / -1; }
+
+  /* The bar at the bottom: just its buttons, in one slim band. */
+  .new-media-workspace.upgrade-v3 > .new-media-add { gap: var(--s2); padding: var(--s2); }
+  .upgrade-v3 > .new-media-add > span:not(.new-media-add-profile):not(.new-media-add-warning) { display: none; }
+  .upgrade-v3 > .new-media-add .button { min-height: 34px; padding-inline: var(--s3); font-size: var(--t-sm); }
+  .upgrade-v3 > .new-media-add > .button:last-child { flex: 1 1 auto; justify-content: center; }
+  .upgrade-v3 > .new-media-add .new-media-add-profile { flex-basis: 100%; }
+
+  /* ----------------------------------------------------- Library grids */
+  /* Three posters across, the card's words a step smaller to match. */
+  .media-grid, .show-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
+  .media-grid .media-card-body, .show-grid .media-card-body { gap: 2px; padding: var(--s1) 6px 6px; }
+  .media-grid .media-card-title strong { font-size: var(--t-xs); line-height: 1.25; }
+  .media-grid .media-card-sub, .media-grid .media-card-title > span { font-size: 10px; }
+  .media-grid .media-card-meta .badge { padding: 0 4px; font-size: 9px; }
+  .media-grid .poster-marks { top: 4px; right: 4px; gap: 3px; }
+  .media-grid .monitor-mark, .media-grid .title-mark,
+  .media-grid .media-card-actions .icon-button { width: 20px; height: 20px; }
+  .media-grid .media-card .incoming-mark { top: 4px; left: 4px; height: 20px; }
+  .media-grid .episode-progress { font-size: 9px; }
+}
+
+@media (max-width: 900px) {
+  /* Replace Media lays its replacement side out in columns; one here. */
+  .upgrade-v3 .upgrade-v2-change > .upgrade-v2-side { grid-template-columns: minmax(0, 1fr); }
+  .upgrade-v3 .upgrade-v2-change > .upgrade-v2-side > * { grid-column: 1; justify-self: stretch; margin-left: 0; }
+  .upgrade-v3 .upgrade-v2-change .upgrade-v2-line { min-height: 0; }
+
+  /* Notes over a page read at the size of its rows. */
+  .page-content > .settings-note, .page > .settings-note { padding: var(--s2) var(--s3); font-size: var(--t-xs); }
+
+  /* Library toolbar: search across the top, sort, filter and view on one line under it. */
+  .toolbar > .search-field { flex: 1 1 100%; }
+  .toolbar > .toolbar-spacer { display: none; }
+  .toolbar > .library-control { flex: 1 1 0; min-width: 0; }
+  .toolbar > .view-toggle { flex: none; }
+}
+
+@media (max-width: 600px) {
+  /* SORT and FILTER take room the chosen value needs on a phone. */
+  .toolbar > .library-control .dropdown-value > small { display: none; }
+}
+
+@media (max-width: 900px) {
+  /* ------------------------------------------------- Settings: media folders */
+  /* The folder's name and path get the row's width; its state goes under them. */
+  .root-list { margin: var(--s2); }
+  .root-row { grid-template-columns: auto 32px minmax(0, 1fr); gap: var(--s1) var(--s2); padding: var(--s2); }
+  .root-row-static { grid-template-columns: 32px minmax(0, 1fr); }
+  .root-row-icon { width: 32px; height: 32px; }
+  .root-row-end { grid-column: -2; justify-content: flex-start; gap: var(--s2); flex-wrap: wrap; }
+  .root-row-go { margin-left: auto; }
+  /* Settings sections are a sideways row of tabs, not a list half a screen tall. */
+  .settings-nav, .split.split-narrow .settings-nav { display: flex; flex-direction: row; flex-wrap: nowrap; gap: var(--s1); padding: var(--s1); overflow-x: auto; scrollbar-width: none; }
+  .settings-nav::-webkit-scrollbar { display: none; }
+  .settings-nav button { flex: none; width: auto; padding: var(--s2) var(--s3); }
+  /* A section's title and words across the top, its button under them. */
+  .section-head { flex-wrap: wrap; row-gap: var(--s3); }
+  .section-head > .section-head-copy { flex: 1 1 100%; }
 }
