@@ -357,6 +357,9 @@ export interface Show {
   monitored?: boolean
   identityState?: IdentityState
   problemCount?: number
+  /** Downloads on their way for its seasons, and their average progress (0-100), for the card. */
+  incomingCount?: number
+  incomingProgress?: number
   nextMissingEpisode?: string
   overview?: string
   revision?: number

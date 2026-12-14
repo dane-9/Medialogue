@@ -11654,12 +11654,28 @@
           "identity_state": {
             "$ref": "#/components/schemas/IdentityState"
           },
+          "incoming_count": {
+            "default": 0,
+            "title": "Incoming Count",
+            "type": "integer"
+          },
           "incoming_downloads": {
             "items": {
               "$ref": "#/components/schemas/ShowIncomingDownloadResponse"
             },
             "title": "Incoming Downloads",
             "type": "array"
+          },
+          "incoming_progress": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incoming Progress"
           },
           "last_observed_at": {
             "anyOf": [
@@ -12215,6 +12231,22 @@
           },
           "identity_state": {
             "$ref": "#/components/schemas/IdentityState"
+          },
+          "incoming_count": {
+            "default": 0,
+            "title": "Incoming Count",
+            "type": "integer"
+          },
+          "incoming_progress": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incoming Progress"
           },
           "last_observed_at": {
             "anyOf": [

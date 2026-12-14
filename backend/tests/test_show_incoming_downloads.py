@@ -2,7 +2,7 @@
 
 import asyncio
 
-from app.api.shows import _incoming_downloads
+from app.api.shows import _incoming_downloads, _list_shows
 from app.db import session as db_session
 from app.models.domain import (
     AssociationType, ReleaseScope, ReleaseState, Season, Show, ShowRelease, ShowReleaseTorrent, Torrent,
@@ -33,5 +33,10 @@ def test_a_season_pack_on_its_way_is_listed_under_its_season(client):  # noqa: F
             assert [(item["season_number"], item["name"], item["torrent_id"]) for item in incoming] == [
                 (2, torrent.name, str(torrent.id))]
             assert incoming[0]["state"] == "incoming" and incoming[0]["progress"] == 0
+
+            # The library list carries it too, so the show's card can mark it.
+            [card] = await _list_shows(db)
+            assert card.incoming_count == 1
+            assert card.incoming_progress == 0
 
     asyncio.run(scenario())

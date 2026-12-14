@@ -162,6 +162,10 @@ class ShowSummaryResponse(BaseModel):
     revision: int
     last_observed_at: datetime | None = None
     torrent_status: MediaTorrentStatusResponse = Field(default_factory=MediaTorrentStatusResponse)
+    #: Downloads on their way for the show's seasons, for the card's mark.
+    incoming_count: int = 0
+    #: Their average progress, 0-1; None when nothing is on its way.
+    incoming_progress: float | None = None
 
 
 class ShowIncomingDownloadResponse(BaseModel):

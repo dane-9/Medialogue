@@ -822,3 +822,21 @@ button.monitor-mark:disabled { cursor: not-allowed; opacity: .6; }
 .media-table-edition { color: var(--muted); }
 .media-table-count { color: var(--text); }
 .media-table-missing { margin-left: var(--s2); color: var(--warn); font-size: var(--t-xs); }
+
+/* What needs a look, beside the monitor mark: always shown, one box each. */
+.title-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid;
+  border-radius: var(--r-sm);
+  font: inherit;
+}
+.title-mark-problem { border-color: var(--err-line); color: var(--err); background: color-mix(in srgb, var(--err) 18%, rgba(23, 29, 37, .92)); }
+.title-mark-replace { border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, rgba(23, 29, 37, .92)); cursor: pointer; transition: border-color .12s, color .12s, background .12s; }
+.title-mark-replace:hover { border-color: var(--warn); color: #fff; background: color-mix(in srgb, var(--warn) 34%, rgba(23, 29, 37, .92)); }
+@media (prefers-reduced-motion: reduce) { .title-mark-replace { transition: none; } }

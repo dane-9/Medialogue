@@ -1,4 +1,5 @@
-import { Fragment, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { cachedList, rememberList } from './lib/listCache'
 import { usePersistentSet } from './lib/persistentSet'
 import { PageTopbar } from './components/Shell'
@@ -89,6 +90,11 @@ export default function ReplaceMediaPage() {
   const [statusChosen, setStatusChosen] = useState(false)
   const [selectedRoot, setSelectedRoot] = useState('')
   const [hiddenReasons, setHiddenReasons] = useState<Set<ReplaceReasonCode>>(loadHiddenReasons)
+  // A title's mark in Movies or Shows links here with ?focus=<target key>.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const focusKey = searchParams.get('focus') ?? ''
+  const [listFresh, setListFresh] = useState(false)
+  const [highlightKey, setHighlightKey] = useState('')
   // Rows ticked by hand. A row with a replacement found starts ticked for
   // Download (like Upgrade Media) unless unticked; Ignore and Search only
   // ever act on rows ticked by hand.
@@ -131,6 +137,7 @@ export default function ReplaceMediaPage() {
       await freshRows(replacementsApi.queue, (queue) => {
         rememberList('replaceMedia', queue.items)
         setItems(queue.items)
+        setListFresh(true)
         const keys = queue.items.map((item) => item.target_key)
         const keep = [...keys, ...lastKeys.current]
         lastKeys.current = keys
@@ -221,6 +228,32 @@ export default function ReplaceMediaPage() {
   }, [reasonItems])
   const rootName = roots.some((entry) => entry.name === selectedRoot) ? selectedRoot : roots[0]?.name ?? ''
   const rows = useMemo(() => reasonItems.filter((item) => (item.root_name ?? UNKNOWN_FOLDER) === rootName), [reasonItems, rootName])
+
+  // Opens on the linked title: its status, its folder, and its reason shown
+  // if it was hidden. Waits for a fresh read, as the list remembered from the
+  // last visit may not have it yet.
+  useEffect(() => {
+    if (!focusKey || !listFresh) return
+    setSearchParams((current) => { const next = new URLSearchParams(current); next.delete('focus'); return next }, { replace: true })
+    const item = items.find((entry) => entry.target_key === focusKey)
+    if (!item) { setMessage('That title is no longer in Replace Media.'); return }
+    setStatus(statusOf(item))
+    setStatusChosen(true)
+    setSelectedRoot(item.root_name ?? UNKNOWN_FOLDER)
+    const code = item.reason_code as ReplaceReasonCode | null | undefined
+    if (code && hiddenReasons.has(code)) { const next = new Set(hiddenReasons); next.delete(code); setHidden(next) }
+    setHighlightKey(item.target_key)
+  }, [focusKey, listFresh, items])
+  // Brought into view once it is rendered, and marked for a moment.
+  useEffect(() => {
+    if (!highlightKey) return
+    const frame = window.requestAnimationFrame(() => {
+      // The row itself has no box (display: contents), so its first cell scrolls.
+      document.querySelector(`[data-target-key="${CSS.escape(highlightKey)}"] > *`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    })
+    const timer = window.setTimeout(() => setHighlightKey(''), 2600)
+    return () => { window.cancelAnimationFrame(frame); window.clearTimeout(timer) }
+  }, [highlightKey])
   const searchable = (item: ReplacementItem) => (item.tab === 'needs_search' || item.tab === 'found')
   const dismissable = (item: ReplacementItem) => Boolean(item.reason_code) && item.tab !== 'in_progress'
   const downloadable = (item: ReplacementItem) => item.tab === 'found' && Boolean(item.candidate_id)
@@ -537,7 +570,7 @@ export default function ReplaceMediaPage() {
               : item.last_search_result === 'no_match' ? `Nothing equal or better found · ${formatAge(item.last_searched_at)}`
                 : item.last_search_result === 'failed' ? `Every indexer failed · ${formatAge(item.last_searched_at)}`
                   : 'Not searched yet'
-            return <div className="new-media-row" key={item.target_key}>
+            return <div className={`new-media-row ${highlightKey === item.target_key ? 'upgrade-focused' : ''}`} key={item.target_key} data-target-key={item.target_key}>
               <div className={`new-media-folder-cell upgrade-v2-current ${item.execution_state && item.execution_state !== 'handoff_attention' ? 'replacing' : ''}`} onClick={open}>
                 <button
                   type="button"

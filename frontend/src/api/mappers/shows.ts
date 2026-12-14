@@ -3,6 +3,7 @@ import type { components } from '../generated/schema'
 import { mapEvidence, mapEvent, mapPlexState, mapTorrentStatus } from './mediaCommon'
 import { mapTorrentArchiveItem } from './torrentArchive'
 import { formatEta } from './downloads'
+import { percentValue } from './shared'
 
 type EpisodeMediaDto = components['schemas']['EpisodeMediaResponse']
 type EpisodeDto = components['schemas']['EpisodeResponse']
@@ -84,6 +85,8 @@ export function mapShow(value: ShowSummaryDto | ShowDetailDto): Show {
     monitored: value.monitored,
     identityState: value.identity_state,
     problemCount: value.problem_count,
+    incomingCount: value.incoming_count ?? 0,
+    incomingProgress: value.incoming_progress == null ? undefined : percentValue(value.incoming_progress),
     overview: detail?.overview ?? undefined,
     revision: value.revision,
     seasonDetail: (detail?.seasons ?? []).map(mapSeason),

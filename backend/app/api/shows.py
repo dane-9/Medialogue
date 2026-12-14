@@ -210,6 +210,7 @@ async def _list_summaries(db: AsyncSession, shows: list[Show]) -> list[ShowSumma
     ).all():
         plex_states.setdefault(show_id, []).append(match_state)
     problems = await _problem_counts(db, show_ids)
+    incoming = await _incoming_progress_by_show(db, show_ids)
 
     items = []
     for index, show in enumerate(shows):
@@ -245,9 +246,57 @@ async def _list_summaries(db: AsyncSession, shows: list[Show]) -> list[ShowSumma
                 torrent_status=aggregate_torrent_status(
                     release_statuses.get(release_id, MediaTorrentStatusResponse()) for release_id in release_ids[show.id]
                 ),
+                incoming_count=len(incoming.get(show.id, [])),
+                incoming_progress=(
+                    sum(incoming[show.id]) / len(incoming[show.id]) if incoming.get(show.id) else None
+                ),
             )
         )
     return items
+
+
+async def _incoming_progress_by_show(db: AsyncSession, show_ids: list[UUID]) -> dict[UUID, list[float]]:
+    """Progress of every download on its way, by show: as _incoming_downloads finds them, for many shows at once."""
+
+    torrents: dict[UUID, set[UUID]] = {}
+    for show_id, torrent_id in (
+        await db.execute(
+            select(ShowRelease.show_id, ShowReleaseTorrent.torrent_id)
+            .join(ShowRelease, ShowRelease.id == ShowReleaseTorrent.show_release_id)
+            .where(ShowRelease.show_id.in_(show_ids), ShowReleaseTorrent.association_type == AssociationType.INCOMING)
+        )
+    ).all():
+        torrents.setdefault(show_id, set()).add(torrent_id)
+    every_torrent = {torrent_id for ids in torrents.values() for torrent_id in ids}
+    progress = dict(
+        (
+            await db.execute(
+                select(TorrentClientObservation.torrent_id, func.max(TorrentClientObservation.progress))
+                .where(
+                    TorrentClientObservation.torrent_id.in_(every_torrent),
+                    TorrentClientObservation.is_present.is_(True),
+                )
+                .group_by(TorrentClientObservation.torrent_id)
+            )
+        ).all()
+    ) if every_torrent else {}
+    found = {
+        show_id: [float(progress.get(torrent_id) or 0) for torrent_id in ids] for show_id, ids in torrents.items()
+    }
+    # A grab qBittorrent has not reported yet is on its way all the same.
+    season_shows = dict(
+        (await db.execute(select(Season.id, Season.show_id).where(Season.show_id.in_(show_ids)))).all()
+    )
+    for season_id, grabs in (await pending_season_grabs(db, list(season_shows))).items():
+        show_id = season_shows[season_id]
+        for grab in grabs:
+            if grab.torrent is not None and grab.torrent.id in torrents.get(show_id, set()):
+                continue
+            observation = grab.observation
+            found.setdefault(show_id, []).append(
+                float(observation.progress) if observation and observation.progress is not None else 0.0
+            )
+    return found
 
 
 async def _problem_counts(db: AsyncSession, show_ids: list[UUID]) -> dict[UUID, int]:

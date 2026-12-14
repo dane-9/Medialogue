@@ -7196,8 +7196,15 @@ export interface components {
              */
             id: string;
             identity_state: components["schemas"]["IdentityState"];
+            /**
+             * Incoming Count
+             * @default 0
+             */
+            incoming_count: number;
             /** Incoming Downloads */
             incoming_downloads?: components["schemas"]["ShowIncomingDownloadResponse"][];
+            /** Incoming Progress */
+            incoming_progress?: number | null;
             /** Last Observed At */
             last_observed_at?: string | null;
             /** Library Id */
@@ -7399,6 +7406,13 @@ export interface components {
              */
             id: string;
             identity_state: components["schemas"]["IdentityState"];
+            /**
+             * Incoming Count
+             * @default 0
+             */
+            incoming_count: number;
+            /** Incoming Progress */
+            incoming_progress?: number | null;
             /** Last Observed At */
             last_observed_at?: string | null;
             /** Library Id */
