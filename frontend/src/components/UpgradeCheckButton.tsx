@@ -1,45 +1,33 @@
-import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon } from './Icon'
 import { Tooltip } from './Tooltip'
 import { upgradeMediaLink } from '../lib/upgradeTargets'
-
-export type UpgradeCheckOutcome = 'found' | 'none' | 'failed'
-
-/** How long a check that found nothing stays red. */
-const NOTHING_FOUND_MS = 1200
+import type { UpgradeCheckState } from '../lib/upgradeChecks'
 
 /**
  * A title's upgrade button on its library card. Green while Upgrade Media
  * holds an upgrade for it, and then it opens that upgrade there; otherwise it
  * checks the trackers, tracing its outline while it does, and turns red for a
- * moment when nothing turned up.
+ * moment when nothing turned up. The page runs the checks (useUpgradeChecks),
+ * so a check started for a whole selection shows on every card.
  */
-export function UpgradeCheckButton({ title, candidateId, check }: {
+export function UpgradeCheckButton({ title, candidateId, state, onCheck }: {
   title: string
   /** The title's candidate in Upgrade Media, when it has one. */
   candidateId?: string
-  check: () => Promise<UpgradeCheckOutcome>
+  state?: UpgradeCheckState
+  onCheck: () => void
 }) {
   const navigate = useNavigate()
-  const [state, setState] = useState<'idle' | 'checking' | 'nothing'>('idle')
-  const timer = useRef(0)
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-
-  const has = Boolean(candidateId) && state === 'idle'
-  const onClick = async (event: MouseEvent) => {
+  const has = Boolean(candidateId) && !state
+  const onClick = (event: MouseEvent) => {
     // The card around it is a link to the title.
     event.preventDefault()
     event.stopPropagation()
     if (state === 'checking') return
-    if (candidateId) { navigate(upgradeMediaLink(candidateId)); return }
-    window.clearTimeout(timer.current)
-    setState('checking')
-    const outcome = await check()
-    if (outcome === 'found') { setState('idle'); return }
-    setState('nothing')
-    timer.current = window.setTimeout(() => setState('idle'), NOTHING_FOUND_MS)
+    if (candidateId) navigate(upgradeMediaLink(candidateId))
+    else onCheck()
   }
 
   const tip = state === 'checking' ? 'Checking for an upgrade…'
@@ -55,7 +43,7 @@ export function UpgradeCheckButton({ title, candidateId, check }: {
       className={`icon-button upgrade-check ${has ? 'has-upgrade' : ''} ${state === 'checking' ? 'checking' : ''} ${state === 'nothing' ? 'nothing-found' : ''}`}
       aria-label={label}
       aria-busy={state === 'checking'}
-      onClick={(event) => void onClick(event)}
+      onClick={onClick}
     ><Icon name="upgrade-media" size={13} /></button>
   </Tooltip>
 }

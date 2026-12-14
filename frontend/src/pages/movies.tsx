@@ -33,7 +33,8 @@ import type { IncomingDownload, Library, MediaProfileSettings, Movie, MovieRelea
 import { MonitorMark, NOT_IN_PLEX_FILTER, Page, PosterImage, QbitStatusBadge, defaultProfileLabel, formatEvidenceDate, libraryListEvents, missingFromPlex, useLiveLibraryRefresh } from './shared'
 import { useLiveEvent } from '../lib/liveRefresh'
 import { useUpgradeTargets } from '../lib/upgradeTargets'
-import { UpgradeCheckButton, type UpgradeCheckOutcome } from '../components/UpgradeCheckButton'
+import { UpgradeCheckButton } from '../components/UpgradeCheckButton'
+import { useUpgradeChecks, type UpgradeCheckState } from '../lib/upgradeChecks'
 import { useFreshLoad } from '../lib/freshness'
 import { formatEta } from '../api/mappers/downloads'
 import { IncomingReleaseRow, useLiveDownloads, withLiveUpdate } from '../components/IncomingDownload'
@@ -141,26 +142,10 @@ export function MoviesPage({ library }: { library?: Library } = {}) {
   }
 
   const { targets: upgradeTargets, reload: reloadUpgradeTargets } = useUpgradeTargets('movies')
-  // The button shows how the check went, so only a failure needs words.
-  const checkMovieForUpgradeNow = async (movie: Movie): Promise<UpgradeCheckOutcome> => {
-    try {
-      const accepted = await upgradesApi.searchUpgrades({ movieId: movie.id })
-      const [job] = await systemApi.waitForJobs([accepted.jobId])
-      if (job?.state !== 'completed') {
-        setMessage(`Upgrade check for ${movie.title} ${job?.state ?? 'failed'}. Check Tasks for details.`)
-        return 'failed'
-      }
-      // Found means Upgrade Media now lists it, which is what the button links to.
-      const targets = await reloadUpgradeTargets()
-      return targets?.has(movie.internalId ?? movie.id) ? 'found' : 'none'
-    } catch (reason) {
-      setMessage(reason instanceof Error ? reason.message : `Could not check ${movie.title} for an upgrade.`)
-      return 'failed'
-    }
-  }
-  const upgradeCheckRef = useRef(checkMovieForUpgradeNow)
-  upgradeCheckRef.current = checkMovieForUpgradeNow
-  const onCheckUpgrade = useCallback((movie: Movie) => upgradeCheckRef.current(movie), [])
+  // The buttons show how each check went, so only a failure needs words.
+  const { states: upgradeChecks, check: checkUpgrades } = useUpgradeChecks({ mediaType: 'movies', reloadTargets: reloadUpgradeTargets, onFailure: setMessage })
+  const checkTitle = (movie: Movie) => ({ key: movie.internalId ?? movie.id, resource: movie.id, title: movie.title })
+  const onCheckUpgrade = useCallback((movie: Movie) => { void checkUpgrades([checkTitle(movie)]) }, [checkUpgrades])
 
   const runMovieCardAction = async (movie: Movie, action: 'plex' | 'monitor' | 'unmonitor') => {
     if (action === 'monitor' || action === 'unmonitor') {
@@ -223,9 +208,9 @@ export function MoviesPage({ library }: { library?: Library } = {}) {
     {message && <div className="settings-note"><Icon name="info" size={16} /><span>{message}</span></div>}
     {partial && <div className="settings-note" role="status"><span>{error || 'Loading more movies…'}</span></div>}
     {error && !partial && <EmptyState title="Could not load the movie library" detail={error} />}
-    {(!error || partial) && !loading && (view === 'cards' ? <VirtualGrid className="media-grid" items={filtered} itemKey={(movie) => movie.id} renderItem={(movie) => <MovieCard movie={movie} selected={selected.has(movie.id)} onToggle={toggleSelected} onContext={openContext} busy={cardBusy === movie.id} onAction={onCardAction} upgradeId={upgradeTargets.get(movie.internalId ?? movie.id)} onCheckUpgrade={onCheckUpgrade} />} /> : <MovieTable items={filtered} selected={selected} partial={partial} onToggle={toggleSelected} onSelectAll={selectAll} onClear={clear} onContext={openContext} onTagClick={updateTagFilter} />)}
+    {(!error || partial) && !loading && (view === 'cards' ? <VirtualGrid className="media-grid" items={filtered} itemKey={(movie) => movie.id} renderItem={(movie) => <MovieCard movie={movie} selected={selected.has(movie.id)} onToggle={toggleSelected} onContext={openContext} busy={cardBusy === movie.id} onAction={onCardAction} upgradeId={upgradeTargets.get(movie.internalId ?? movie.id)} upgradeState={upgradeChecks.get(movie.internalId ?? movie.id)} onCheckUpgrade={onCheckUpgrade} />} /> : <MovieTable items={filtered} selected={selected} partial={partial} onToggle={toggleSelected} onSelectAll={selectAll} onClear={clear} onContext={openContext} onTagClick={updateTagFilter} />)}
     {!error && !loading && !partial && !filtered.length && <EmptyState icon="clapper" title="No movies discovered yet" detail={tagFilter ? `No movies match the tag “${tagFilter}”.` : 'Add a Movie media folder, then scan it once to find your files.'} />}
-    {context && <><div className="context-dismiss-layer" onClick={() => setContext(null)} onContextMenu={(event) => { event.preventDefault(); setContext(null) }} /><LibraryContextMenu position={context} count={selected.size} noun="movie" onRemove={() => { setRemoveToBlocklist(false); setRemoving([...selected]); setContext(null) }} onBlocklist={() => { setRemoveToBlocklist(true); setRemoving([...selected]); setContext(null) }} onClear={() => { clear(); setContext(null) }} /></>}
+    {context && <><div className="context-dismiss-layer" onClick={() => setContext(null)} onContextMenu={(event) => { event.preventDefault(); setContext(null) }} /><LibraryContextMenu position={context} count={selected.size} noun="movie" onRemove={() => { setRemoveToBlocklist(false); setRemoving([...selected]); setContext(null) }} onBlocklist={() => { setRemoveToBlocklist(true); setRemoving([...selected]); setContext(null) }} onCheckUpgrades={() => { void checkUpgrades(movies.filter((movie) => selected.has(movie.id)).map(checkTitle)); setContext(null) }} onClear={() => { clear(); setContext(null) }} /></>}
     {filtersOpen && <CustomFiltersModal mediaType="movies" noun="movies" filters={customFilters.filters} fields={filterFields} items={movies} onChanged={customFilters.setFilters} onApply={setFilter} onClose={() => setFiltersOpen(false)} />}
     {removing && <RemoveTitlesModal kind="movie" ids={removing} blocklist={removeToBlocklist} onClose={() => setRemoving(null)} onDone={(text) => { setRemoving(null); clear(); setMessage(text); void loadMovies() }} />}
   </Page>
@@ -238,7 +223,7 @@ function MovieTagChips({ movie, onTagClick }: { movie: Movie; onTagClick?: (tag:
 
 const needsReview = (movie: Movie) => movie.status === 'Duplicate' || (movie.problemCount ?? 0) > 0
 
-const MovieCard = memo(function MovieCard({ movie, selected, onToggle, onContext, busy, onAction, upgradeId, onCheckUpgrade }: { movie: Movie; selected: boolean; onToggle: (id: string, modifiers?: SelectionModifiers) => void; onContext: (event: React.MouseEvent, id: string) => void; busy: boolean; onAction: (movie: Movie, action: 'plex' | 'monitor' | 'unmonitor') => Promise<void>; upgradeId?: string; onCheckUpgrade: (movie: Movie) => Promise<UpgradeCheckOutcome> }) {
+const MovieCard = memo(function MovieCard({ movie, selected, onToggle, onContext, busy, onAction, upgradeId, upgradeState, onCheckUpgrade }: { movie: Movie; selected: boolean; onToggle: (id: string, modifiers?: SelectionModifiers) => void; onContext: (event: React.MouseEvent, id: string) => void; busy: boolean; onAction: (movie: Movie, action: 'plex' | 'monitor' | 'unmonitor') => Promise<void>; upgradeId?: string; upgradeState?: UpgradeCheckState; onCheckUpgrade: (movie: Movie) => void }) {
   const plexAvailable = usePlexAvailable()
   const tier = qualityMark(movie.quality)
   const edition = editionLabel(movie.edition)
@@ -246,7 +231,7 @@ const MovieCard = memo(function MovieCard({ movie, selected, onToggle, onContext
   return <article className={`media-card ${selected ? 'media-selected' : ''} ${needsAttention(movie.status) ? 'media-attention' : ''}`} onContextMenu={(event) => onContext(event, movie.id)}>
     <SelectCheck checked={selected} label={movie.title} onToggle={(modifiers) => onToggle(movie.id, modifiers)} />
     <Link className="media-card-link" to={`/movies/${movie.id}`} onMouseDown={(event) => { if (event.shiftKey) event.preventDefault() }} onClick={(event) => { if (event.ctrlKey || event.metaKey || event.shiftKey) { event.preventDefault(); onToggle(movie.id, event) } }}>
-      <div className={`poster poster-${movie.id} ${movie.poster ? 'poster-has-image' : 'poster-empty'}`}><PosterImage reference={movie.poster} title={movie.title} size="w342" />{!movie.poster && <span className="poster-fallback-title">{movie.title}</span>}{movie.incomingKind && <span className="poster-progress" aria-hidden="true"><span style={{ width: `${movie.incomingProgress ?? 0}%` }} /></span>}{movie.incomingKind && <Tooltip asChild content={`${movie.incomingKind === 'replacement' ? 'Downloading a replacement' : 'Downloading'} · ${Math.round(movie.incomingProgress ?? 0)}%`}><span className="incoming-mark" aria-label={`${movie.incomingKind === 'replacement' ? 'Downloading a replacement' : 'Downloading'}, ${Math.round(movie.incomingProgress ?? 0)}%`}><Icon name="download" size={13} /><span>{Math.round(movie.incomingProgress ?? 0)}%</span></span></Tooltip>}<span className="poster-marks"><span className="media-card-actions" aria-label={`Actions for ${movie.title}`}><UpgradeCheckButton title={movie.title} candidateId={upgradeId} check={() => onCheckUpgrade(movie)} />{plexAvailable && <Tooltip asChild content="Recheck Plex"><button className="icon-button" aria-label={`Recheck Plex for ${movie.title}`} disabled={busy} onClick={run('plex')}><Icon name="refresh" size={13} /></button></Tooltip>}</span><MonitorMark monitored={movie.monitored !== false} title={movie.title} onToggle={(next) => void onAction(movie, next ? 'monitor' : 'unmonitor')} /></span></div>
+      <div className={`poster poster-${movie.id} ${movie.poster ? 'poster-has-image' : 'poster-empty'}`}><PosterImage reference={movie.poster} title={movie.title} size="w342" />{!movie.poster && <span className="poster-fallback-title">{movie.title}</span>}{movie.incomingKind && <span className="poster-progress" aria-hidden="true"><span style={{ width: `${movie.incomingProgress ?? 0}%` }} /></span>}{movie.incomingKind && <Tooltip asChild content={`${movie.incomingKind === 'replacement' ? 'Downloading a replacement' : 'Downloading'} · ${Math.round(movie.incomingProgress ?? 0)}%`}><span className="incoming-mark" aria-label={`${movie.incomingKind === 'replacement' ? 'Downloading a replacement' : 'Downloading'}, ${Math.round(movie.incomingProgress ?? 0)}%`}><Icon name="download" size={13} /><span>{Math.round(movie.incomingProgress ?? 0)}%</span></span></Tooltip>}<span className="poster-marks"><span className="media-card-actions" aria-label={`Actions for ${movie.title}`}><UpgradeCheckButton title={movie.title} candidateId={upgradeId} state={upgradeState} onCheck={() => onCheckUpgrade(movie)} />{plexAvailable && <Tooltip asChild content="Recheck Plex"><button className="icon-button" aria-label={`Recheck Plex for ${movie.title}`} disabled={busy} onClick={run('plex')}><Icon name="refresh" size={13} /></button></Tooltip>}</span><MonitorMark monitored={movie.monitored !== false} title={movie.title} onToggle={(next) => void onAction(movie, next ? 'monitor' : 'unmonitor')} /></span></div>
       <div className="media-card-body"><div className="media-card-meta"><QbitStatusBadge status={movie.torrentStatus} compact />{plexAvailable && <Tooltip content={`Plex ${movie.plex}`}><Badge tone={statusTone(movie.plex)} className="media-card-secondary-badge">Plex</Badge></Tooltip>}</div><div className="media-card-title"><strong>{movie.title}</strong>{/* An edition is long enough that sharing a row with the tier truncated one
         of them, so it takes the year's row and the tier drops to its own. */}
         <span className="media-card-sub">{movie.year || 'Year unknown'}{edition && <em className="media-card-quality">{edition}</em>}{!edition && tier && <em className="media-card-quality">{tier}</em>}</span>{edition && tier && <span className="media-card-sub media-card-tier">{tier}</span>}</div></div>
