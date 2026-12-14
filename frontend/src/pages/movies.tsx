@@ -11,6 +11,7 @@ import { Field, SettingsGroup } from '../components/settings'
 import { Icon } from '../components/Icon'
 import { Tooltip } from '../components/Tooltip'
 import { usePlexAvailable } from '../components/Shell'
+import { useRememberedState, useScrollMemory } from '../lib/libraryViewState'
 import { useCurrentLibrary, useLibraries } from '../lib/libraries'
 import { Badge, Button, EmptyState, Input, Panel, Progress, Select } from '../components/ui'
 import { LibraryHistoryModal } from '../components/LibraryHistoryModal'
@@ -50,9 +51,11 @@ export function MoviesPage({ library }: { library?: Library } = {}) {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [view, setView] = useState<'cards' | 'table'>(() => normalizeMediaView(window.localStorage.getItem('medialogue.movies.view')))
-  const [filter, setFilter] = useState('All')
-  const [sort, setSort] = useState('title')
-  const [query, setQuery] = useState('')
+  // Kept for the tab, so returning from a movie finds the list as it was left.
+  const viewKey = `movies:${libraryId}`
+  const [filter, setFilter] = useRememberedState(`${viewKey}.filter`, 'All')
+  const [sort, setSort] = useRememberedState(`${viewKey}.sort`, 'title')
+  const [query, setQuery] = useRememberedState(`${viewKey}.query`, '')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [tagFilter, setTagFilter] = useState(searchParams.get('tag') ?? '')
   const [context, setContext] = useState<{ x: number; y: number } | null>(null)
@@ -203,6 +206,7 @@ export function MoviesPage({ library }: { library?: Library } = {}) {
       return matchesFilter && (!needle || movie.title.toLowerCase().includes(needle) || String(movie.year ?? '').includes(needle))
     })
   }, [movies, filter, query, customFilters.isCustom, customFilters.matches])
+  useScrollMemory(viewKey, !loading && filtered.length > 0)
   const visibleIds = useMemo(() => filtered.map((movie) => movie.id), [filtered])
   const { selected, click: toggleSelected, focus, selectAll, clear } = useLibrarySelection(visibleIds, { enabled: !partial && !context && !historyOpen && !removing && !filtersOpen })
   const openContext = useCallback((event: React.MouseEvent, movieId: string) => {

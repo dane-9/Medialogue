@@ -7,6 +7,7 @@ import { Icon } from '../components/Icon'
 import { Tooltip } from '../components/Tooltip'
 import { useConfirm } from '../components/Confirm'
 import { usePlexAvailable } from '../components/Shell'
+import { useRememberedState, useScrollMemory } from '../lib/libraryViewState'
 import { useCurrentLibrary, useLibraries } from '../lib/libraries'
 import { Badge, Button, EmptyState, Input, Panel, Select } from '../components/ui'
 import { Modal } from '../components/Modal'
@@ -44,10 +45,12 @@ export function ShowsPage({ library }: { library?: Library } = {}) {
   // The library as last loaded in this tab: shown at once on return.
   const [items, setItems] = useState<Show[]>(() => cachedList<Show>(`shows:${libraryId}:title`) ?? [])
   const [view, setView] = useState<'cards' | 'table'>(() => normalizeMediaView(window.localStorage.getItem('medialogue.shows.view')))
-  const [query, setQuery] = useState('')
+  // Kept for the tab, so returning from a show finds the list as it was left.
+  const viewKey = `shows:${libraryId}`
+  const [query, setQuery] = useRememberedState(`${viewKey}.query`, '')
   const [historyOpen, setHistoryOpen] = useState(false)
-  const [filter, setFilter] = useState('All')
-  const [sort, setSort] = useState('title')
+  const [filter, setFilter] = useRememberedState(`${viewKey}.filter`, 'All')
+  const [sort, setSort] = useRememberedState(`${viewKey}.sort`, 'title')
   const [loading, setLoading] = useState(() => cachedList(`shows:${libraryId}:title`) === undefined)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -125,6 +128,7 @@ export function ShowsPage({ library }: { library?: Library } = {}) {
     return items.filter((show) => (customFilters.isCustom ? customFilters.matches(show) : filter === 'All' || (filter === 'Missing' ? show.status === 'Missing' || (show.episodesMissing ?? 0) > 0 : filter === 'Problems' ? needsShowReview(show) : filter === 'Unmonitored' ? show.monitored === false : show.status === filter))
       && (!needle || show.title.toLowerCase().includes(needle)))
   }, [items, filter, query, customFilters.isCustom, customFilters.matches])
+  useScrollMemory(viewKey, !loading && filtered.length > 0)
   const visibleIds = useMemo(() => filtered.map((show) => show.id), [filtered])
   const { selected, click: toggleSelected, focus, selectAll, clear } = useLibrarySelection(visibleIds, { enabled: !context && !historyOpen && !removing && !filtersOpen })
   const openContext = useCallback((event: React.MouseEvent, showId: string) => {

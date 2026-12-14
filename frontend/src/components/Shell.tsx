@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { discoveryApi } from '../api/modules/discovery'
 import { integrationsApi } from '../api/modules/integrations'
 import { problemsApi } from '../api/modules/problems'
@@ -90,6 +90,16 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
 
   // Going anywhere closes the drawer, so the page chosen is what shows.
   useEffect(() => { setNavOpen(false) }, [location.pathname, location.search])
+  // Every page scrolls in one element that stays across pages, so a new page
+  // starts at its top. Back and Forward leave it to the page: a library list
+  // puts back where you were (useScrollMemory).
+  const navigation = useNavigationType()
+  const lastPath = useRef(location.pathname)
+  useEffect(() => {
+    if (location.pathname === lastPath.current) return
+    lastPath.current = location.pathname
+    if (navigation !== 'POP') document.querySelector('.page-scroll')?.scrollTo({ top: 0 })
+  }, [location.pathname, navigation])
   useEffect(() => {
     if (!navOpen) return
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setNavOpen(false) }
