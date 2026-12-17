@@ -5208,6 +5208,403 @@
         "title": "JobStatus",
         "type": "string"
       },
+      "KodiDeviceResponse": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/KodiStatus"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created_at",
+          "last_seen_at",
+          "status"
+        ],
+        "title": "KodiDeviceResponse",
+        "type": "object"
+      },
+      "KodiEpisodeFile": {
+        "properties": {
+          "episodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Episodes",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "episodes"
+        ],
+        "title": "KodiEpisodeFile",
+        "type": "object"
+      },
+      "KodiLibraryResponse": {
+        "properties": {
+          "movies": {
+            "items": {
+              "$ref": "#/components/schemas/KodiMovie"
+            },
+            "title": "Movies",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "roots": {
+            "items": {
+              "$ref": "#/components/schemas/KodiRoot"
+            },
+            "title": "Roots",
+            "type": "array"
+          },
+          "shows": {
+            "items": {
+              "$ref": "#/components/schemas/KodiShow"
+            },
+            "title": "Shows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision",
+          "roots",
+          "movies",
+          "shows"
+        ],
+        "title": "KodiLibraryResponse",
+        "type": "object"
+      },
+      "KodiMovie": {
+        "properties": {
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/KodiMovieFolder"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "tmdb_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tmdb Id"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "title",
+          "year",
+          "tmdb_id",
+          "folders"
+        ],
+        "title": "KodiMovie",
+        "type": "object"
+      },
+      "KodiMovieFolder": {
+        "properties": {
+          "edition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edition"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "root": {
+            "format": "uuid",
+            "title": "Root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "name",
+          "edition"
+        ],
+        "title": "KodiMovieFolder",
+        "type": "object"
+      },
+      "KodiPairRequest": {
+        "properties": {
+          "code": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "KodiPairRequest",
+        "type": "object"
+      },
+      "KodiPairResponse": {
+        "properties": {
+          "device_id": {
+            "format": "uuid",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "device_id"
+        ],
+        "title": "KodiPairResponse",
+        "type": "object"
+      },
+      "KodiPairingCodeResponse": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "expires_in"
+        ],
+        "title": "KodiPairingCodeResponse",
+        "type": "object"
+      },
+      "KodiRoot": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "movies",
+              "shows"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "available"
+        ],
+        "title": "KodiRoot",
+        "type": "object"
+      },
+      "KodiShow": {
+        "properties": {
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/KodiShowFolder"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "tmdb_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tmdb Id"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "title",
+          "year",
+          "tmdb_id",
+          "folders"
+        ],
+        "title": "KodiShow",
+        "type": "object"
+      },
+      "KodiShowFolder": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/KodiEpisodeFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "root": {
+            "format": "uuid",
+            "title": "Root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "name",
+          "files"
+        ],
+        "title": "KodiShowFolder",
+        "type": "object"
+      },
+      "KodiStatus": {
+        "description": "What a Kodi reports after each sync.",
+        "properties": {
+          "addon_version": {
+            "default": "",
+            "maxLength": 32,
+            "title": "Addon Version",
+            "type": "string"
+          },
+          "episodes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Episodes",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "kodi_version": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Kodi Version",
+            "type": "string"
+          },
+          "movies": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Movies",
+            "type": "integer"
+          },
+          "not_added": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Not Added",
+            "type": "array"
+          },
+          "waiting_removals": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Waiting Removals",
+            "type": "integer"
+          }
+        },
+        "title": "KodiStatus",
+        "type": "object"
+      },
       "LibraryCreate": {
         "properties": {
           "kind": {
@@ -19739,6 +20136,184 @@
         "summary": "Cancel",
         "tags": [
           "jobs and events"
+        ]
+      }
+    },
+    "/api/v1/kodi/devices": {
+      "get": {
+        "operationId": "list_devices_api_v1_kodi_devices_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/KodiDeviceResponse"
+                  },
+                  "title": "Response List Devices Api V1 Kodi Devices Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Devices",
+        "tags": [
+          "kodi"
+        ]
+      }
+    },
+    "/api/v1/kodi/devices/{device_id}": {
+      "delete": {
+        "operationId": "disconnect_device_api_v1_kodi_devices__device_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Device Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Disconnect Device",
+        "tags": [
+          "kodi"
+        ]
+      }
+    },
+    "/api/v1/kodi/library": {
+      "get": {
+        "operationId": "kodi_library_api_v1_kodi_library_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KodiLibraryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Kodi Library",
+        "tags": [
+          "kodi"
+        ]
+      }
+    },
+    "/api/v1/kodi/pair": {
+      "post": {
+        "operationId": "pair_api_v1_kodi_pair_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KodiPairRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KodiPairResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pair",
+        "tags": [
+          "kodi"
+        ]
+      }
+    },
+    "/api/v1/kodi/pairing-code": {
+      "post": {
+        "operationId": "create_pairing_code_api_v1_kodi_pairing_code_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KodiPairingCodeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Create Pairing Code",
+        "tags": [
+          "kodi"
+        ]
+      }
+    },
+    "/api/v1/kodi/status": {
+      "put": {
+        "operationId": "report_status_api_v1_kodi_status_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KodiStatus"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Status",
+        "tags": [
+          "kodi"
         ]
       }
     },

@@ -49,6 +49,7 @@ _EDITION_ALIASES: tuple[tuple[str, str], ...] = (
     ("special assembly cut", "Special Assembly Cut"),
     ("super duper cut", "Super Duper Cut"),
     ("ultimate edition", "Ultimate Edition"),
+    ("special edition", "Special Edition"),
     ("director's cut", "Director's Cut"),
     ("directors cut", "Director's Cut"),
     ("producer's cut", "Producer's Cut"),
@@ -325,6 +326,13 @@ def _normalize_punctuation_phrase(value: str) -> str:
     return value.strip().casefold()
 
 
+#: "DC" is Director's Cut only after the year: before it, it is part of a title
+#: (DC League of Super-Pets). Not the city, the comics or a "-DC" group either.
+_DIRECTORS_CUT_TAG = re.compile(
+    r"(?i)(?<!\d)(?:19|20)\d{2}(?!\d).*(?<![a-z0-9\-])(?<!washington )DC(?![a-z0-9'])(?!\s+(?:comics|universe)\b)"
+)
+
+
 def _edition_from_name(normalized: str) -> tuple[str | None, str | None]:
     folded = _normalize_punctuation_phrase(normalized)
     # Longest/specific phrase wins.  Word boundaries stop e.g. "unrated" from
@@ -335,6 +343,8 @@ def _edition_from_name(normalized: str) -> tuple[str | None, str | None]:
         words = r"\s*".join(re.escape(word) for word in phrase.split())
         if re.search(rf"(?<![a-z0-9]){words}(?![a-z0-9])", folded):
             return canonical, alias
+    if _DIRECTORS_CUT_TAG.search(normalized):
+        return "Director's Cut", "dc"
     return None, None
 
 
@@ -999,6 +1009,8 @@ def _unknown_tokens(
     known.update({item.casefold() for item in hdr.values})
     if edition:
         known.update(_normalize_punctuation_phrase(edition).split())
+        if edition == "Director's Cut":
+            known.add("dc")
     if provider:
         known.add(provider.casefold())
     if quality.canonical:

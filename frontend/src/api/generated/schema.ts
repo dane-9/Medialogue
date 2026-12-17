@@ -1427,6 +1427,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/kodi/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Devices */
+        get: operations["list_devices_api_v1_kodi_devices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kodi/devices/{device_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Disconnect Device */
+        delete: operations["disconnect_device_api_v1_kodi_devices__device_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kodi/library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Kodi Library */
+        get: operations["kodi_library_api_v1_kodi_library_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kodi/pair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pair */
+        post: operations["pair_api_v1_kodi_pair_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kodi/pairing-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Pairing Code */
+        post: operations["create_pairing_code_api_v1_kodi_pairing_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kodi/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Report Status */
+        put: operations["report_status_api_v1_kodi_status_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/libraries": {
         parameters: {
             query?: never;
@@ -5035,6 +5137,164 @@ export interface components {
          * @enum {string}
          */
         JobStatus: "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
+        /** KodiDeviceResponse */
+        KodiDeviceResponse: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /** Name */
+            name: string;
+            status: components["schemas"]["KodiStatus"];
+        };
+        /** KodiEpisodeFile */
+        KodiEpisodeFile: {
+            /** Episodes */
+            episodes: string[];
+            /** Path */
+            path: string;
+        };
+        /** KodiLibraryResponse */
+        KodiLibraryResponse: {
+            /** Movies */
+            movies: components["schemas"]["KodiMovie"][];
+            /** Revision */
+            revision: string;
+            /** Roots */
+            roots: components["schemas"]["KodiRoot"][];
+            /** Shows */
+            shows: components["schemas"]["KodiShow"][];
+        };
+        /** KodiMovie */
+        KodiMovie: {
+            /** Folders */
+            folders: components["schemas"]["KodiMovieFolder"][];
+            /** Title */
+            title: string;
+            /** Tmdb Id */
+            tmdb_id: number | null;
+            /** Year */
+            year: number | null;
+        };
+        /** KodiMovieFolder */
+        KodiMovieFolder: {
+            /** Edition */
+            edition: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Root
+             * Format: uuid
+             */
+            root: string;
+        };
+        /** KodiPairRequest */
+        KodiPairRequest: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+        };
+        /** KodiPairResponse */
+        KodiPairResponse: {
+            /**
+             * Device Id
+             * Format: uuid
+             */
+            device_id: string;
+            /** Token */
+            token: string;
+        };
+        /** KodiPairingCodeResponse */
+        KodiPairingCodeResponse: {
+            /** Code */
+            code: string;
+            /** Expires In */
+            expires_in: number;
+        };
+        /** KodiRoot */
+        KodiRoot: {
+            /** Available */
+            available: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "movies" | "shows";
+            /** Name */
+            name: string;
+        };
+        /** KodiShow */
+        KodiShow: {
+            /** Folders */
+            folders: components["schemas"]["KodiShowFolder"][];
+            /** Title */
+            title: string;
+            /** Tmdb Id */
+            tmdb_id: number | null;
+            /** Year */
+            year: number | null;
+        };
+        /** KodiShowFolder */
+        KodiShowFolder: {
+            /** Files */
+            files: components["schemas"]["KodiEpisodeFile"][];
+            /** Name */
+            name: string;
+            /**
+             * Root
+             * Format: uuid
+             */
+            root: string;
+        };
+        /**
+         * KodiStatus
+         * @description What a Kodi reports after each sync.
+         */
+        KodiStatus: {
+            /**
+             * Addon Version
+             * @default
+             */
+            addon_version: string;
+            /**
+             * Episodes
+             * @default 0
+             */
+            episodes: number;
+            /** Error */
+            error?: string | null;
+            /**
+             * Kodi Version
+             * @default
+             */
+            kodi_version: string;
+            /**
+             * Movies
+             * @default 0
+             */
+            movies: number;
+            /** Not Added */
+            not_added?: string[];
+            /**
+             * Waiting Removals
+             * @default 0
+             */
+            waiting_removals: number;
+        };
         /** LibraryCreate */
         LibraryCreate: {
             kind: components["schemas"]["MediaType"];
@@ -11278,6 +11538,159 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["JobResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_devices_api_v1_kodi_devices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KodiDeviceResponse"][];
+                };
+            };
+        };
+    };
+    disconnect_device_api_v1_kodi_devices__device_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                device_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    kodi_library_api_v1_kodi_library_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KodiLibraryResponse"];
+                };
+            };
+        };
+    };
+    pair_api_v1_kodi_pair_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KodiPairRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KodiPairResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_pairing_code_api_v1_kodi_pairing_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KodiPairingCodeResponse"];
+                };
+            };
+        };
+    };
+    report_status_api_v1_kodi_status_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KodiStatus"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

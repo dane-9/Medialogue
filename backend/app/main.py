@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
-from app.api import blocklist, libraries, library, logs, replacements, backups, auth, bulk, custom_filters, custom_formats, discoveries, downloads, duplicates, health, indexers, jobs, movies, plex, problems, quality_profiles, reconciliation, recovery, search, shows, storage, tags, tasks, tmdb, torrent_archive, ui_selections, upgrades
+from app.api import blocklist, libraries, library, logs, replacements, backups, auth, bulk, custom_filters, custom_formats, discoveries, downloads, duplicates, health, indexers, jobs, kodi, movies, plex, problems, quality_profiles, reconciliation, recovery, search, shows, storage, tags, tasks, tmdb, torrent_archive, ui_selections, upgrades
 from app.core.config import Settings, ensure_runtime_secret, get_settings, set_settings
 from app.core.errors import AppError, app_error_handler, validation_error_handler
 from app.core.integration_config import get_integration_config_store
@@ -219,6 +219,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(ui_selections.router, prefix="/api/v1")
     app.include_router(custom_filters.router, prefix="/api/v1")
     app.include_router(logs.router, prefix="/api/v1")
+    app.include_router(kodi.router, prefix="/api/v1")
+    app.include_router(kodi.download_router)
 
     @app.get("/api/openapi.json", include_in_schema=False)
     async def protected_openapi(_: AdminUser = Depends(require_admin)) -> JSONResponse:
@@ -249,9 +251,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if path.startswith("/api/") and elapsed_ms >= SLOW_REQUEST_MS:
             logger.warning("slow request %s %s took %d ms", request.method, path, elapsed_ms,
                            extra={"path": path, "duration_ms": round(elapsed_ms)})
-        # Account and UI preferences do not change the library or media queues.
+        # Accounts, UI preferences and connected Kodis do not change the library or media queues.
         affects_lists = not (
-            path.startswith(("/api/v1/ui-selections/", "/api/v1/auth/sessions/"))
+            path.startswith(("/api/v1/ui-selections/", "/api/v1/auth/sessions/", "/api/v1/kodi/"))
             or path in {"/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/password"}
         )
         if affects_lists and request.method not in {"GET", "HEAD", "OPTIONS"} and response.status_code < 400:

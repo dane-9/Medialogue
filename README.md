@@ -40,6 +40,18 @@ To build from source instead, clone the repository, copy `.env.example` to `.env
 - **HTTPS.** Behind an HTTPS reverse proxy, set `MEDIALOGUE_COOKIE_SECURE=true`.
 - **Keep `/config` on local storage**, not SMB/NFS. It holds the SQLite database, the settings, and `application-secret`, which unlocks the stored credentials.
 
+## Kodi
+
+The Medialogue add-on keeps Kodi's movies and shows the same as Medialogue's: titles you add appear, titles you remove disappear, wrong matches are corrected, and an upgraded release keeps its watched state. It needs Kodi 22. Install it and connect from **Settings → Kodi**.
+
+- **Kodi plays your files itself**, over WebDAV, SMB or whatever it already uses. Setup finds which of its folders is which media folder. Entries keep those addresses, so skin playlists that filter on an address keep working.
+- **It is one way.** Nothing done in Kodi changes Medialogue, and the add-on never touches media files.
+- **Editions keep their names.** Several editions of a movie are versions of one entry in Kodi, named as in Medialogue, each with its own watched state. Kodi has no official way to name a version, so the add-on sets that label in Kodi's local video database; a shared MySQL library keeps Kodi's own names.
+- **Large removals wait.** If many titles would leave Kodi at once, the add-on asks on that Kodi first.
+- **Moved the server?** Run the add-on's **Set up again** and choose the new addresses. Watched state moves along.
+
+The add-on is in `kodi/service.medialogue`. Raise the version in its `addon.xml` with every change, then install the new ZIP over the old one.
+
 ## Backups
 
 Connect Google Drive under **Backups → Google Drive**. Once, create an OAuth client in your own Google Cloud project; the page walks through it:

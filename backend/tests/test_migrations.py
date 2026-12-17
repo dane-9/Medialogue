@@ -150,7 +150,7 @@ def test_migration_history_is_the_fresh_baseline_then_linear_revisions() -> None
         "0004_upgrade_search_marks.py", "0005_remove_wrong_title_upgrades.py", "0006_indexer_tracker_hosts.py",
         "0007_ignored_folders.py", "0008_libraries.py", "0009_custom_filters.py",
         "0010_one_record_per_folder.py", "0011_upgrade_candidate_picked_at.py", "0012_discovery_selected_at.py", "0013_title_blocklist.py",
-        "0014_upgrade_snoozes.py",
+        "0014_upgrade_snoozes.py", "0015_kodi_devices.py", "0016_more_movie_editions.py",
     ]
 
     baseline = migrations[0].read_text(encoding="utf-8")
@@ -194,6 +194,41 @@ def test_an_existing_movie_release_gains_its_confidence_column(tmp_path) -> None
     rows = dict(connection.execute("SELECT id, identity_confidence FROM movie_releases").fetchall())
     connection.close()
     assert rows == {"a": 0.75, "b": None}
+
+
+def test_0016_gives_existing_movies_the_newly_known_editions(tmp_path) -> None:
+    import sqlite3
+
+    backend_dir = _backend_dir()
+    database_path = tmp_path / "old.db"
+    environment = {**os.environ, "MEDIALOGUE_DATABASE_URL": f"sqlite:///{database_path}"}
+
+    def alembic(*arguments: str) -> None:
+        done = subprocess.run(["alembic", "-c", str(backend_dir / "alembic.ini"), *arguments],
+                              cwd=backend_dir, env=environment, capture_output=True, text=True)
+        assert done.returncode == 0, done.stdout + done.stderr
+
+    alembic("upgrade", "0015")
+    connection = sqlite3.connect(database_path)
+    now = "2026-01-01 00:00:00"
+    for release_id, name, override in (("a", "Mr.and.Mrs.Smith.2005.DC.1080p.BluRay-GRP", 0), ("b", "Heat.1995.1080p.BluRay-GRP", 0),
+                                       ("c", "Troy.2004.DC.1080p.BluRay-GRP", 1)):
+        connection.execute(
+            "INSERT INTO movie_releases (id, movie_id, raw_release_name, release_state, first_seen_at, "
+            "edition_override_active, parse_snapshot, created_at, updated_at) VALUES (?, 'm', ?, 'CURRENT', ?, ?, '{\"kept\": 1}', ?, ?)",
+            (release_id, name, now, override, now, now),
+        )
+    connection.commit()
+    connection.close()
+
+    alembic("upgrade", "head")
+    connection = sqlite3.connect(database_path)
+    rows = dict(connection.execute("SELECT id, effective_edition FROM movie_releases").fetchall())
+    [snapshot] = connection.execute("SELECT parse_snapshot FROM movie_releases WHERE id = 'a'").fetchone()
+    connection.close()
+    # "c" was set to no edition by hand.
+    assert rows == {"a": "Director's Cut", "b": None, "c": None}
+    assert '"kept": 1' in snapshot
 
 
 def test_a_database_created_before_ui_selections_gains_the_table(tmp_path) -> None:

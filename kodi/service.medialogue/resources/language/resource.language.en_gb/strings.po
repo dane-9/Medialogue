@@ -1,0 +1,36 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: en_gb\n"
+
+msgctxt "#30000"
+msgid "Sync"
+msgstr ""
+
+msgctxt "#30001"
+msgid "Check Medialogue every"
+msgstr ""
+
+msgctxt "#30002"
+msgid "{0:d} seconds"
+msgstr ""
+
+msgctxt "#30003"
+msgid "Wait while a video plays"
+msgstr ""
+
+msgctxt "#30004"
+msgid "Show what was added and removed"
+msgstr ""
+
+msgctxt "#30011"
+msgid "A check that finds no change is very small."
+msgstr ""
+
+msgctxt "#30013"
+msgid "Scanning can make playback stutter on slower devices."
+msgstr ""
+
+msgctxt "#30014"
+msgid "A short notification after each change."
+msgstr ""

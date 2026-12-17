@@ -7,6 +7,7 @@ import { SecuritySettings } from './security'
 import { StorageSettings } from './storage'
 import { MetadataSettings } from './metadata'
 import { PlexSettings } from './plex'
+import { KodiSettings } from './kodi'
 import { QBittorrentSettings } from './qbittorrent'
 import { IndexerSettings } from './indexers'
 
@@ -15,6 +16,7 @@ const settingsTabItems: Array<{ name: string; icon: Parameters<typeof Icon>[0]['
   { name: 'qBittorrent', icon: 'qbittorrent' },
   { name: 'TMDB', icon: 'tmdb' },
   { name: 'Plex', icon: 'plex' },
+  { name: 'Kodi', icon: 'tv-screen' },
   { name: 'Indexers', icon: 'indexers' },
   { name: 'Security', icon: 'security' },
 ]
@@ -35,6 +37,7 @@ export function SettingsPage() {
         {current === 'Media' ? <StorageSettings />
           : current === 'TMDB' ? <MetadataSettings />
           : current === 'Plex' ? <PlexSettings />
+          : current === 'Kodi' ? <KodiSettings />
           : current === 'qBittorrent' ? <QBittorrentSettings />
           : current === 'Indexers' ? <IndexerSettings />
           : <SecuritySettings />}

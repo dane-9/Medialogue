@@ -1338,3 +1338,21 @@ class UiSelection(Base):
     list_key: Mapped[str] = mapped_column(String(64), primary_key=True)
     item_id: Mapped[str] = mapped_column(String(256), primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class KodiDevice(Base):
+    """A Kodi installation connected through the Medialogue add-on.
+
+    It holds its own token, so one can be disconnected without touching the
+    others or anyone's browser session. ``status`` is what it last reported.
+    """
+
+    __tablename__ = "kodi_devices"
+    __table_args__ = (UniqueConstraint("token_digest", name="uq_kodi_devices_token"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    token_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)

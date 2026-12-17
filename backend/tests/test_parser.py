@@ -588,3 +588,21 @@ def test_an_edition_right_before_the_year_is_not_part_of_the_title(name, title, 
     assert parsed.identity.title_candidate == title
     if edition is not None:
         assert parsed.edition == edition
+
+
+@pytest.mark.parametrize("name, title, edition", [
+    ("Mr.and.Mrs.Smith.2005.DC.1080p.BluRay.x264-GRP", "Mr and Mrs Smith", "Director's Cut"),
+    ("Troy 2004 DC 2160p BluRay REMUX HEVC-GRP", "Troy", "Director's Cut"),
+    ("Aliens.1986.Special.Edition.1080p.BluRay-GRP", "Aliens", "Special Edition"),
+    ("Watchmen.2009.Theatrical.1080p.BluRay-DC", "Watchmen", "Theatrical Cut"),
+    ("DC.League.of.Super-Pets.2022.1080p.BluRay-GRP", "DC League of Super-Pets", None),
+    ("Heat.1995.1080p.BluRay-DC", "Heat", None),
+    ("Titans.2018.S01.DC.Universe.1080p.WEB-DL-GRP", None, None),
+    ("March.2020.Washington.DC.1080p.WEB-DL-GRP", None, None),
+])
+def test_dc_after_the_year_and_special_edition_are_editions(name, title, edition) -> None:
+    parsed = parse_release(name)
+    assert parsed.edition == edition
+    assert "dc" not in {token.casefold() for token in parsed.unknown_tokens} or edition is None
+    if title:
+        assert parsed.identity.title_candidate == title

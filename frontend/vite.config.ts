@@ -20,6 +20,8 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       proxy: {
         '/api': 'http://localhost:8000',
+        // The add-on download, which Kodi browses.
+        '/kodi/': 'http://localhost:8000',
       },
     },
     build: {

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<settings version="1">
+  <section id="service.medialogue">
+    <category id="general" label="30000">
+      <group id="1">
+        <setting id="interval" type="integer" label="30001" help="30011">
+          <level>0</level>
+          <default>60</default>
+          <constraints><minimum>30</minimum><step>30</step><maximum>1800</maximum></constraints>
+          <control type="slider" format="integer"><popup>false</popup><formatlabel>30002</formatlabel></control>
+        </setting>
+        <setting id="pause_while_playing" type="boolean" label="30003" help="30013">
+          <level>0</level>
+          <default>true</default>
+          <control type="toggle"/>
+        </setting>
+        <setting id="notify" type="boolean" label="30004" help="30014">
+          <level>0</level>
+          <default>true</default>
+          <control type="toggle"/>
+        </setting>
+      </group>
+    </category>
+  </section>
+</settings>

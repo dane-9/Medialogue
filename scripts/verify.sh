@@ -92,7 +92,7 @@ section "Backend lint"
 "$PYTHON_BIN" -m ruff --version >/dev/null 2>&1 || fail "ruff is missing. Install it with: $PYTHON_BIN -m pip install ruff==0.17.4"
 (
   cd backend
-  "$PYTHON_BIN" -m ruff check app tests
+  "$PYTHON_BIN" -m ruff check app tests ../kodi
 )
 
 section "OpenAPI contract"
@@ -103,6 +103,9 @@ section "Backend tests"
   cd backend
   "$PYTHON_BIN" -m pytest -q
 )
+
+section "Kodi add-on tests"
+"$PYTHON_BIN" -m pytest -q kodi/tests
 
 section "Frontend tests"
 (

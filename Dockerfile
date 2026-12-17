@@ -29,6 +29,7 @@ RUN apt-get update \
     && groupadd --gid 10001 appuser \
     && useradd --create-home --uid 10001 --gid 10001 appuser
 COPY backend/ /app/backend/
+COPY kodi/service.medialogue/ /app/kodi/service.medialogue/
 COPY --from=frontend-build /src/frontend/dist/ /app/frontend/dist/
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/medialogue-entrypoint
 WORKDIR /app/backend
