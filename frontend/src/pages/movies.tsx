@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { cachedList, rememberList } from '../lib/listCache'
 import { needsAttention, statusTone } from '../lib/status'
 import { MovieDownloadWizard } from '../components/MovieDownloadWizard'
 import { ChangeMatchModal } from '../components/ChangeMatchModal'
+import { ReleaseEdition } from '../components/ReleaseEdition'
 import { editionLabel, qualityMark } from '../lib/qualityMark'
 import { releaseScoreBreakdown } from '../lib/releaseScore'
 import { profileFormChanged, profileFormState } from '../lib/profileForm'
@@ -287,13 +288,18 @@ function releaseStateTone(state: ReleaseState) {
   return 'neutral'
 }
 
+/** The server only takes an edition for a copy that is in the library and on disk. */
+function canSetEdition(release: MovieRelease): boolean {
+  return Boolean(release.id) && (release.state === 'current' || release.state === 'duplicate') && release.directories.some((item) => item.exists)
+}
+
 /** Whether a torrent for this copy is still loaded in a download client.
  *
  * The question before deleting a copy is "am I still seeding this", and the
  * answer already exists per release in the torrent history; it was only ever
  * shown grouped at the bottom of the page.
  */
-function ReleaseEvidenceRow({ release, onChangeMatch }: { release: MovieRelease; torrents?: TorrentArchiveItem[]; onChangeMatch?: () => void }) {
+function ReleaseEvidenceRow({ release, edition, onChangeMatch }: { release: MovieRelease; torrents?: TorrentArchiveItem[]; edition?: ReactNode; onChangeMatch?: () => void }) {
   const directory = release.directories.find((item) => item.exists) ?? release.directories[0]
   const folder = directory?.path.split(/[\\/]/).filter(Boolean).pop()
   const filename = directory?.mediaFilename
@@ -314,6 +320,7 @@ function ReleaseEvidenceRow({ release, onChangeMatch }: { release: MovieRelease;
       <strong title={directory?.path}>{folder ?? release.name}</strong>
       {separateFile && <small>{separateFile}</small>}
     </div>
+    {edition}
     {/* A number belongs in a column, not in a pill among the format tags: as a
         pill it read as another attribute of the release rather than as the
         figure you compare between releases. Hovering shows what built it. */}
@@ -443,6 +450,8 @@ export function MovieDetailPage({ id }: { id: string }) {
   const [blocklisting, setBlocklisting] = useState(false)
   // Change match: the release whose row it was picked on.
   const [match, setMatch] = useState<MovieRelease | null>(null)
+  const [editionOptions, setEditionOptions] = useState<string[]>([])
+  useEffect(() => { void moviesApi.movieEditionOptions().then(setEditionOptions).catch(() => undefined) }, [])
   const navigate = useNavigate()
   useEffect(() => {
     if (!openSearchFromQuery) return
@@ -564,7 +573,7 @@ export function MovieDetailPage({ id }: { id: string }) {
         </div>)}
       </Panel>}
       {/* A download on its way leads the panel; with nothing on disk yet it is all there is. */}
-      <Panel title="Current releases">{movie.incoming && <IncomingReleaseRow incoming={movie.incoming} />}{currentReleases.length ? currentReleases.map((release) => <ReleaseEvidenceRow key={release.id || release.name} release={release} torrents={movie.torrentHistory} onChangeMatch={release.id ? () => setMatch(release) : undefined} />) : !movie.incoming && currentSummary}</Panel>
+      <Panel title="Current releases">{movie.incoming && <IncomingReleaseRow incoming={movie.incoming} />}{currentReleases.length ? currentReleases.map((release) => <ReleaseEvidenceRow key={release.id || release.name} release={release} torrents={movie.torrentHistory} edition={canSetEdition(release) ? <ReleaseEdition movieId={id} release={release} options={editionOptions} onSaved={(text) => { setMessage(text); void load(false) }} onError={setMessage} /> : release.edition ? <Badge tone="neutral">{release.edition}</Badge> : undefined} onChangeMatch={release.id ? () => setMatch(release) : undefined} />) : !movie.incoming && currentSummary}</Panel>
       <Panel title="Release history">{history.length ? history.map((event, index) => <div className="history-row" key={event.id ?? `${event.type}-${index}`}><span className="history-line" /><div><strong>{event.message}</strong><span>{formatEvidenceDate(event.createdAt)}</span></div><Badge tone={event.type.includes('replaced') ? 'purple' : event.type.includes('duplicate') || event.type.includes('conflict') ? 'red' : 'neutral'}>{event.type.replaceAll('.', ' ')}</Badge></div>) : historyReleases.map((release) => <div className="history-row" key={release.id || release.name}><span className="history-line" /><div><strong>{release.name}</strong><span>{release.state} · first observed {formatEvidenceDate(release.firstSeenAt)}</span></div><Badge tone={releaseStateTone(release.state) as 'green' | 'amber' | 'red' | 'neutral'}>Release</Badge></div>)}{!history.length && !historyReleases.length && <div className="history-empty">No persisted release events yet. New replacement and reappearance events will appear here.</div>}</Panel>
       <TorrentHistoryPanel items={movie.torrentHistory} noun="movie" />
     </div>

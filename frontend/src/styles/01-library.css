@@ -682,6 +682,8 @@ button.monitor-mark:disabled { cursor: not-allowed; opacity: .6; }
   white-space: nowrap;
 }
 .release-tags { flex: none; }
+.release-edition { flex: none; width: 180px; }
+.release-edition .dropdown-trigger, .release-edition .input { width: 100%; height: 30px; font: var(--t-xs) var(--sans); }
 /* Its own right-aligned column so the figure lines up between releases. */
 .release-score { display: grid; flex: none; gap: 1px; width: 76px; justify-items: end; text-align: right; }
 .release-score em { color: var(--faint); font: var(--t-micro) var(--sans); font-style: normal; letter-spacing: .04em; text-transform: uppercase; }
@@ -840,3 +842,11 @@ button.monitor-mark:disabled { cursor: not-allowed; opacity: .6; }
 .title-mark-replace { border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, rgba(23, 29, 37, .92)); cursor: pointer; transition: border-color .12s, color .12s, background .12s; }
 .title-mark-replace:hover { border-color: var(--warn); color: #fff; background: color-mix(in srgb, var(--warn) 34%, rgba(23, 29, 37, .92)); }
 @media (prefers-reduced-motion: reduce) { .title-mark-replace { transition: none; } }
+
+/* On a phone the name takes the first line and the edition, score and state the next. */
+@media (max-width: 640px) {
+  .release-evidence-row { flex-wrap: wrap; }
+  .release-evidence-row > .release-main { flex-basis: calc(100% - 130px); }
+  .release-evidence-row > .release-edition { flex: 1 1 100px; width: auto; min-width: 0; }
+  .release-evidence-row > .release-score { width: auto; }
+}
