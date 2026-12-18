@@ -613,7 +613,8 @@ button.monitor-mark:disabled { cursor: not-allowed; opacity: .6; }
 
 /* The movie page runs in one column. Its sidebar held two small cards and then
    reserved its width down the whole page for nothing. */
-.detail-single { display: grid; align-content: start; gap: var(--s4); }
+/* minmax(0, …): a long row of seasons scrolls itself instead of widening the page. */
+.detail-single { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--s4); }
 
 /* The hero and the profile share the top row and end together: whichever is
    taller sets the height and the other fills it, so neither leaves a hole
@@ -740,7 +741,7 @@ button.monitor-mark:disabled { cursor: not-allowed; opacity: .6; }
 .episode-table td { vertical-align: middle; }
 /* Show page: seasons as tabs over a full-width episode list, one control bar
    per season, and episode rows with a map button. */
-.season-tabs { display: flex; gap: var(--s1); overflow-x: auto; padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
+.season-tabs { display: flex; gap: var(--s1); overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
 .season-tab {
   display: inline-flex; flex: none; align-items: center; height: 30px; padding-left: var(--s2);
   border: 1px solid transparent; border-radius: var(--r-md); color: var(--muted); background: transparent;
