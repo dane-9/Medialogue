@@ -59,4 +59,14 @@ describe('Show page', () => {
     expect(screen.getByText('That Would Be Me')).toBeTruthy()
     expect(screen.queryByText('Kassa')).toBeNull()
   })
+
+  it('lists each episode with its release date and the file name above the title', async () => {
+    const { container } = renderPage(<ShowDetailPage id="andor" />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Season 1/ }))
+    const cells = container.querySelectorAll('.episode-table tr:first-child td')
+    expect(cells[0].textContent).toMatch(/2022/)
+    expect([...cells[1].querySelectorAll('.episode-file-name, strong')].map((item) => item.textContent)).toEqual(['a', 'E01Kassa'])
+    fireEvent.click(screen.getByRole('tab', { name: /Season 2/ }))
+    expect(container.querySelector('.episode-file-name')).toBeNull()
+  })
 })

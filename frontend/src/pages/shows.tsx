@@ -177,6 +177,9 @@ const ShowCard = memo(function ShowCard({ show, selected, onToggle, onContext, u
               </div></div></Link></article>
 })
 
+/** A date without a time, so it must not shift with the viewer's time zone. */
+const formatAirDate = (value: string) => new Date(`${value}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+
 export function ShowDetailPage({ id }: { id: string }) {
   const confirm = useConfirm()
   const plexAvailable = usePlexAvailable()
@@ -315,7 +318,6 @@ export function ShowDetailPage({ id }: { id: string }) {
     : []
   const selectedDownloads = (show.incomingDownloads ?? []).filter((item) => item.seasonNumber === selectedSeason?.seasonNumber)
   const visibleEpisodes = selectedSeason?.episodes.filter((episode) => episodeFilter === 'all' || episodeFilter === 'missing' && episode.status !== 'Present' || episodeFilter === 'problems' && episode.media.filter((media) => media.exists).length > 1) ?? []
-  const showsPacks = visibleEpisodes.some((episode) => episode.media[0]?.releaseScope === 'season_pack')
   const missing = show.episodesMissing ?? Math.max(0, show.episodesTotal - show.episodesPresent)
   // Only states worth acting on: "Present" is the default for a show you are looking at.
   const heroStatus = needsAttention(show.status)
@@ -396,8 +398,8 @@ export function ShowDetailPage({ id }: { id: string }) {
           <div className="episode-table-wrap"><table className="data-table episode-table"><tbody>{visibleEpisodes.map((episode) => {
             const media = episode.media[0]
             return <tr key={episode.id}>
-              {showsPacks && <td className="episode-pack-cell">{media?.releaseScope === 'season_pack' && <Tooltip content="From a season pack."><span className="episode-pack-mark"><Icon name="archive" size={14} /></span></Tooltip>}</td>}
-              <td><div className="episode-title-cell"><strong><span className="episode-code">E{String(episode.episodeNumber).padStart(2, '0')}</span>{episode.title || 'Untitled episode'}</strong>{episode.airDate && <small>{episode.airDate}</small>}</div></td>
+              <td className="episode-date-cell">{episode.airDate ? formatAirDate(episode.airDate) : '—'}</td>
+              <td><div className="episode-title-cell">{media && <span className="episode-file-name">{fileName(media.path).replace(/\.[a-z0-9]{2,4}$/i, '')}</span>}<strong><span className="episode-code">E{String(episode.episodeNumber).padStart(2, '0')}</span>{episode.title || 'Untitled episode'}</strong></div></td>
               <td><div className="episode-media-cell">
                 {media ? <Tooltip content={media.path}><strong>{episode.quality || fileName(media.path)}</strong></Tooltip> : <span className="muted">—</span>}
                 {media && (media.mappedEpisodeNumbers.length > 1 || media.manualMapping) && <div className="badge-row compact">{media.mappedEpisodeNumbers.length > 1 && <Badge tone="blue">Multi-episode</Badge>}{media.manualMapping && <Badge tone="neutral">Manual mapping</Badge>}</div>}

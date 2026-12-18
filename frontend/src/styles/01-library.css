@@ -761,18 +761,18 @@ button.monitor-mark:disabled { cursor: not-allowed; opacity: .6; }
 .season-tab-download { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: var(--r-sm); color: var(--accent-text); background: var(--accent-soft); font: 500 var(--t-micro) var(--mono); }
 .season-tab-download svg { flex: none; }
 .season-downloads { margin-bottom: var(--s2); }
-.episode-pack-mark { display: inline-grid; width: 22px; place-items: center; color: var(--faint); }
 .season-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
 .season-bar > .button:first-child { margin-right: auto; }
 .season-panel .release-status-list { padding: var(--s3) var(--s4) 0; }
-.episode-pack-cell, .episode-map-cell { width: 1%; white-space: nowrap; }
+.episode-date-cell, .episode-map-cell { width: 1%; white-space: nowrap; }
+.data-table .episode-date-cell { color: var(--muted); font-variant-numeric: tabular-nums; }
+.episode-file-name { color: var(--faint); font-size: var(--t-micro); overflow-wrap: anywhere; }
 .episode-code { margin-right: var(--s2); color: var(--faint); font-family: var(--mono); font-weight: 500; }
 .detail-factlink { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; color: var(--muted); background: none; font: inherit; cursor: pointer; }
 .detail-factlink:hover { color: var(--text); }
 .show-history { max-height: 60vh; overflow-y: auto; }
 .episode-title-cell, .episode-media-cell { display: flex; min-width: 140px; flex-direction: column; gap: 2px; }
 .episode-title-cell strong, .episode-media-cell strong { color: var(--text); font-size: var(--t-sm); font-weight: 500; }
-.episode-title-cell small, .episode-media-cell small { max-width: 260px; overflow: hidden; color: var(--faint); font: var(--t-micro) var(--sans); text-overflow: ellipsis; white-space: nowrap; }
 .mapping-path {
   margin: var(--s3) 0;
   padding: var(--s2) var(--s3);
