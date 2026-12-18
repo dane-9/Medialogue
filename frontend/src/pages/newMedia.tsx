@@ -448,7 +448,7 @@ export function NewMediaPage() {
         {hasEditionConflicts && <span className="new-media-add-warning">Resolve same-edition copies or leave one out before adding.</span>}
         <Button variant="primary" icon="check" onClick={() => void runAdd()} disabled={adding || Boolean(addJob) || !addable.length || hasEditionConflicts}>
           {addJob
-            ? `Adding ${Number(addJob.summary?.done ?? 0).toLocaleString()} of ${Number(addJob.summary?.total ?? 0).toLocaleString()}…`
+            ? `Adding ${Number(addJob.summary?.done ?? 0).toLocaleString()} of ${Number(addJob.summary?.total ?? 0).toLocaleString()}`
             : adding ? 'Starting…' : `Add ${addable.length} ${addable.length === 1 ? capitalise(noun) : `${capitalise(noun)}s`}`}
         </Button>
       </div>

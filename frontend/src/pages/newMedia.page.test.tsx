@@ -55,7 +55,7 @@ describe('NewMediaPage rescan', () => {
     const Badge = () => <output data-testid="badge">{useSidebarCount('newMedia')}</output>
     const live = installLiveEvents()
     renderPage(<><NewMediaPage /><Badge /></>, '/new-media')
-    expect(await screen.findByText('Adding 0 of 3…')).toBeTruthy()
+    expect(await screen.findByText('Adding 0 of 3')).toBeTruthy()
     expect(screen.getByText('3 folders')).toBeTruthy()
     expect(screen.getByTestId('badge').textContent).toBe('3')
 
@@ -67,7 +67,7 @@ describe('NewMediaPage rescan', () => {
       data: { job_id: 'add-1', job_type: 'new_media_add', status: 'running', progress: {}, error: null, cancellable: true, revision: 2,
         created_at: null, started_at: null, finished_at: null, updated_at: null },
     })
-    expect(await screen.findByText('Adding 1 of 3…', undefined, { timeout: 1500 })).toBeTruthy()
+    expect(await screen.findByText('Adding 1 of 3', undefined, { timeout: 1500 })).toBeTruthy()
     expect(screen.getByText('2 folders')).toBeTruthy()
     expect(screen.getByTestId('badge').textContent).toBe('2')
   })
