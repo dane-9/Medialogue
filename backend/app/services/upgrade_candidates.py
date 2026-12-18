@@ -35,7 +35,7 @@ from app.models.domain import (
     UpgradeCandidate,
     UpgradeSearchMark,
 )
-from app.core.cooperate import pause_every
+from app.core.cooperate import pause_every, read_in_parts
 from app.core.identity import release_title_matches
 from app.parser import parse_release
 from app.services.builtin_formats import BANNED_RELEASE_GROUP, BANNED_RELEASE_GROUPS_FORMAT, RELEASE_GROUP_FORMAT
@@ -535,9 +535,12 @@ async def _show_targets(
     today: date,
     replacement: bool = False,
     show_ids: set[UUID] | None = None,
+    season_ids: set[UUID] | None = None,
     monitored_only: bool = True,
     airing_reasons: dict[UUID, str] | None = None,
 ) -> tuple[list[UpgradeTarget], int, int, set[str]]:
+    """``show_ids`` and ``season_ids`` limit the scan to the titles that matter to the caller."""
+
     if show_ids is not None and not show_ids:
         return [], 0, 0, set()
     monitored_only = monitored_only and not replacement
@@ -549,12 +552,24 @@ async def _show_targets(
     skipped_airing = 0
     skipped_quality = 0
     skipped_read_only: set[str] = set()
+    # Only for telling which folders are read-only, which a replacement ignores.
+    folders = () if replacement else (
+        selectinload(ShowRelease.directories).selectinload(MediaDirectory.storage_root),
+        selectinload(ShowRelease.episode_maps)
+        .selectinload(EpisodeMediaMap.media_file)
+        .selectinload(MediaFile.media_directory)
+        .selectinload(MediaDirectory.storage_root),
+    )
     for show in shows:
         profile = await load_effective_profile(db, media_type=MediaType.SHOWS, entity_id=show.id)
         seasons = (
             await db.scalars(
                 select(Season)
-                .where(Season.show_id == show.id, Season.monitored.is_(True) if monitored_only else True)
+                .where(
+                    Season.show_id == show.id,
+                    Season.monitored.is_(True) if monitored_only else True,
+                    Season.id.in_(season_ids) if season_ids is not None else True,
+                )
                 .order_by(Season.season_number)
             )
         ).all()
@@ -568,26 +583,26 @@ async def _show_targets(
                     airing_reasons[season.id] = airing_reason
                 skipped_airing += 1
                 continue
-            releases = (
-                await db.scalars(
+            # A season of single episodes has a release for each, all with their
+            # full score, so they are read a few at a time.
+            releases = [
+                release for (release,) in await read_in_parts(
+                    db,
                     select(ShowRelease)
                     .options(
                         selectinload(ShowRelease.quality_definition),
-                        selectinload(ShowRelease.directories).selectinload(MediaDirectory.storage_root),
-                        selectinload(ShowRelease.episode_maps)
-                        .selectinload(EpisodeMediaMap.media_file)
-                        .selectinload(MediaFile.media_directory)
-                        .selectinload(MediaDirectory.storage_root),
                         selectinload(ShowRelease.torrents),
+                        *folders,
                     )
                     .where(
                         ShowRelease.show_id == show.id,
                         ShowRelease.season_id == season.id,
                         ShowRelease.release_state.in_([ReleaseState.CURRENT, ReleaseState.MISSING] if replacement else [ReleaseState.CURRENT]),
                     )
-                    .order_by(ShowRelease.first_seen_at, ShowRelease.id)
+                    .order_by(ShowRelease.first_seen_at, ShowRelease.id),
+                    size=5,
                 )
-            ).all()
+            ]
             if not releases:
                 continue
             evidence: list[CurrentReleaseEvidence] = []
@@ -617,8 +632,8 @@ async def _show_targets(
                     item.release_name.casefold(),
                 ),
             )[0]
-            read_only = _read_only_root(list(releases))
-            if read_only is not None and not replacement:
+            read_only = None if replacement else _read_only_root(releases)
+            if read_only is not None:
                 skipped_read_only.add(read_only)
                 continue
             targets.append(

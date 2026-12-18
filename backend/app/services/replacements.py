@@ -480,13 +480,23 @@ async def replacement_targets(
         select(ShowRelease.season_id).join(ShowReleaseTorrent, ShowReleaseTorrent.show_release_id == ShowRelease.id).where(
             ShowReleaseTorrent.association_type == AssociationType.INCOMING, ShowReleaseTorrent.torrent_id.in_(present))
     )).all() if value)
+    # Only the seasons holding a problem release: reading the others of a long
+    # show took most of the time and their targets were dropped again below.
+    affected_seasons = set((await db.scalars(
+        select(ShowRelease.season_id).where(
+            ShowRelease.show_id.in_(affected_shows), ShowRelease.season_id.is_not(None),
+            ShowRelease.release_state.in_([ReleaseState.CURRENT, ReleaseState.MISSING]),
+            ShowRelease.id.in_(list(problems)) if len(problems) <= 10_000 else True,
+        ).distinct()
+    )).all())
     # Scoring every affected release reads the same few profiles each time.
     with profiles_cached():
         movies, _, _ = await _movie_targets(db, replacement=True, movie_ids=affected_movies - upgrading_movies)
         shows, _, _, _ = await _show_targets(
-            db, today=datetime.now(timezone.utc).date(), replacement=True, show_ids=affected_shows
+            db, today=datetime.now(timezone.utc).date(), replacement=True, show_ids=affected_shows,
+            season_ids=affected_seasons - upgrading_seasons,
         )
-    candidates = [*movies, *(target for target in shows if target.season_id not in upgrading_seasons)]
+    candidates = [*movies, *shows]
     release_ids = {
         MovieRelease: [item.release_id for target in movies for item in target.releases],
         ShowRelease: [item.release_id for target in shows for item in target.releases],
