@@ -44,7 +44,7 @@ from app.models.domain import (
     SourceType,
     StorageRoot,
 )
-from app.parser import extract_episode_numbers, parse_release, parse_season_folder
+from app.parser import episode_number_after_season, extract_episode_numbers, parse_release, parse_season_folder
 from app.services.discoveries import retire_missing_new_media_discovery, stage_media_discovery
 from app.services.libraries import directory_library_id, note_title_in_other_library
 from app.services.events import create_event
@@ -753,6 +753,30 @@ def _season_from_relative_path(relative_path: str) -> int | None:
     return None
 
 
+def _numbers_without_e(parsed_by_path: dict[str, Any]) -> dict[str, int]:
+    """Episode numbers of files named ``Show.S08.20.Title``, by path.
+
+    Trusted only when several files of one folder and season are numbered that
+    way, each differently: then it is how the release counts its episodes, not
+    a number in a title.
+    """
+
+    groups: dict[tuple[str, int], dict[str, int]] = {}
+    for path, parsed in parsed_by_path.items():
+        season = parsed.identity.season
+        if season is None or parsed.identity.episodes:
+            continue
+        number = episode_number_after_season(Path(path).stem, season)
+        if number is not None:
+            groups.setdefault((str(Path(path).parent), season), {})[path] = number
+    return {
+        path: number
+        for found in groups.values()
+        if len(found) > 1 and len(set(found.values())) == len(found)
+        for path, number in found.items()
+    }
+
+
 async def prepare_show_folder(observation: DirectoryObservation) -> tuple[dict[str, Any], DiskState]:
     """Read a show folder's file names and the disk, for ``reconcile_show_directory``.
 
@@ -1073,6 +1097,7 @@ async def _reconcile_show_directory(
     if incoming_release is not None:
         incoming_identity = (incoming_release.parse_snapshot or {}).get("identity") or {}
 
+    numbers_without_e = _numbers_without_e(parsed_by_path)
     for relative_path, parsed in parsed_by_path.items():
         media_file = next((item for item in directory.files if item.relative_path == relative_path), None)
         if media_file is None:
@@ -1156,6 +1181,8 @@ async def _reconcile_show_directory(
             season_number = folder_season
         if not episode_numbers and folder_season is not None:
             episode_numbers = extract_episode_numbers(Path(relative_path).stem)
+        if not episode_numbers and relative_path in numbers_without_e:
+            episode_numbers = (numbers_without_e[relative_path],)
         if season_number is None or not episode_numbers:
             unresolved += 1
             logger.warning(

@@ -9,6 +9,7 @@ from .release_parser import (
     detect_edition,
     detect_release_group,
     parse_season_folder,
+    episode_number_after_season,
     extract_episode_numbers,
 )
 from .types import (
@@ -39,6 +40,7 @@ __all__ = [
     "normalize_release_name",
     "parse_release",
     "parse_season_folder",
+    "episode_number_after_season",
     "extract_episode_numbers",
     "parse_quality",
     "detect_edition",

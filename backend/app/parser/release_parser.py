@@ -485,6 +485,20 @@ def parse_season_folder(name: str) -> int | None:
     return None
 
 
+def episode_number_after_season(name: str, season: int) -> int | None:
+    """The 20 of ``Show.S08.20.Title``: an episode number missing its E.
+
+    Too weak on its own (``Show.S01.24.Hours.Later``): the caller checks that
+    the folder's other files are numbered the same way.
+    """
+
+    match = re.search(
+        rf"(?<![A-Za-z0-9])S0*{int(season)}[\s._-]{{1,3}}(\d{{2,3}})(?=[\s._-]|$)",
+        normalize_release_name(_clean_raw_name(str(name))), re.IGNORECASE,
+    )
+    return int(match.group(1)) if match else None
+
+
 def extract_episode_numbers(name: str) -> tuple[int, ...]:
     """Episode numbers from a filename whose season comes from its folder.
 
