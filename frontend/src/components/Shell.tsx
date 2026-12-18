@@ -7,6 +7,7 @@ import { problemsApi } from '../api/modules/problems'
 import { systemApi } from '../api/modules/system'
 import { replacementsApi } from '../api/modules/replacements'
 import { upgradesApi } from '../api/modules/upgrades'
+import { setServerNewMediaCount, useNewMediaCount } from '../lib/newMediaCount'
 import { jobEventChangesBadges } from '../lib/badgeRefresh'
 import { DATA_CHANGED_EVENT } from '../api/transport'
 import medialogueBanner from '../assets/medialogue-banner.png'
@@ -78,7 +79,7 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
   const [health, setHealth] = useState<HealthIndicator[]>(fallbackHealth)
   const [plexAvailable, setPlexAvailable] = useState(false)
   const [problemCount, setProblemCount] = useState(0)
-  const [newMediaCount, setNewMediaCount] = useState(0)
+  const newMediaCount = useNewMediaCount()
   const [upgradeCount, setUpgradeCount] = useState(0)
   const [replaceCount, setReplaceCount] = useState(0)
   const newMediaCountGeneration = useRef(0)
@@ -114,7 +115,7 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
     const generation = ++newMediaCountGeneration.current
     try {
       const count = await discoveryApi.discoveryCount()
-      if (generation === newMediaCountGeneration.current) setNewMediaCount(count)
+      if (generation === newMediaCountGeneration.current) setServerNewMediaCount(count)
     } catch {}
   }, [])
 

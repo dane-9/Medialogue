@@ -1111,6 +1111,46 @@ def test_adding_runs_as_one_background_job_that_a_second_request_reuses(client: 
     assert client.get("/api/v1/discoveries/add-job").json() is None
 
 
+def test_the_list_the_count_and_the_add_progress_move_together(client: TestClient, tmp_path: Path, monkeypatch) -> None:
+    """After every title, not every 25, and although the list is kept ready and may be behind."""
+
+    from app.api import discoveries as discoveries_api
+    from app.core.config import get_settings
+    from app.services import shared_results
+
+    launched: list = []
+    monkeypatch.setattr(discoveries_api, "launch_runtime_job", lambda job_id, factory: launched.append(factory) or True)
+    headers = login(client)
+    configure_tmdb(client, headers)
+    root = tmp_path / "movies"
+    for name in ("Dune.2021.2160p.UHD.BluRay", "Arrival.2016.1080p.BluRay"):
+        (root / name).mkdir(parents=True)
+        (root / name / "movie.mkv").write_bytes(b"movie")
+    created = create_root(client, headers, root, "movies")
+    scan(client, headers, created["id"])
+    monkeypatch.setattr(get_settings(), "replacement_results_seconds", 600.0)
+    monkeypatch.setattr(shared_results, "_refresher_running", True)
+    ids = [item["id"] for item in client.get("/api/v1/discoveries?page_size=250").json()["items"]]
+    accepted = client.post("/api/v1/discoveries/add-job", headers=headers, json={"ids": ids}).json()
+
+    seen: list[tuple[int, int, int]] = []
+    original = discoveries_api.checkpoint_job
+
+    async def watching(db, job, **values):
+        result = await original(db, job, **values)
+        if values.get("progress"):
+            async with db_session.async_session_factory() as other:
+                listed = await discoveries_api._pending_page(other, media_type=None, page=1, page_size=250)
+                count = await discoveries_api.count_discoveries(None, other)
+            seen.append((values["progress"]["current"], listed.total, count.count))
+        return result
+
+    monkeypatch.setattr(discoveries_api, "checkpoint_job", watching)
+    asyncio.run(launched[0]())
+    assert list(dict.fromkeys(seen)) == [(1, 1, 1), (2, 0, 0)]
+    assert client.get(f"/api/v1/jobs/{accepted['job_id']}").json()["summary"]["added"] == 2
+
+
 def test_add_job_survives_item_rollback_and_retries_database_lock(client: TestClient, tmp_path: Path, monkeypatch) -> None:
     import sqlite3
 

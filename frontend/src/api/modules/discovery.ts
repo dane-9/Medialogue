@@ -4,7 +4,7 @@ import { openApiClient, openApiData } from '../transport'
 
 export const discoveryApi = {
   discoveries: async (state: 'pending' | 'approved' | 'ignored' = 'pending') => {
-    const loadPage = (page: number) => openApiData(openApiClient.GET('/api/v1/discoveries', { params: { query: { state, page, page_size: 250 } } }))
+    const loadPage = (page: number) => openApiData(openApiClient.GET('/api/v1/discoveries', { params: { query: { state, page, page_size: 10_000 } } }))
     const first = await loadPage(1)
     const items = [...first.items]
     const pages = Math.max(1, first.pages)

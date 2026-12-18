@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
@@ -35,7 +36,7 @@ from app.models.domain import (
     Show,
 )
 from app.parser import EDITION_OPTIONS
-from app.schemas.common import Collection
+from app.schemas.common import LIBRARY_PAGE_LIMIT, Collection
 from app.schemas.discoveries import (
     MediaDiscoveryBulk,
     MediaDiscoveryBulkFailure,
@@ -255,15 +256,58 @@ async def list_discoveries(
     state: str = Query("pending"),
     media_type: str | None = Query(None),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=250),
+    page_size: int = Query(50, ge=1, le=LIBRARY_PAGE_LIMIT),
     _: AdminUser = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> Collection[MediaDiscoveryResponse]:
     await release_connection(db)
+    if state == NewMediaState.PENDING:
+        return await _pending_page(db, media_type=media_type, page=page, page_size=page_size)
     return await shared_result(
         ("new_media", state, media_type, page, page_size),
         db,
         lambda session: _list_discoveries(session, state=state, media_type=media_type, page=page, page_size=page_size),
+    )
+
+
+#: Folders read per query while the whole queue is put together.
+_QUEUE_READ_SIZE = 250
+
+
+async def _all_pending(db: AsyncSession, media_type: str | None) -> list[MediaDiscoveryResponse]:
+    """The whole queue, read a page at a time so other requests get their turn."""
+
+    items: list[MediaDiscoveryResponse] = []
+    page = 1
+    while True:
+        part = await _list_discoveries(db, state="pending", media_type=media_type, page=page, page_size=_QUEUE_READ_SIZE)
+        items.extend(part.items)
+        if page >= part.pages:
+            return items
+        page += 1
+        await asyncio.sleep(0)
+
+
+async def _pending_page(
+    db: AsyncSession, *, media_type: str | None, page: int, page_size: int
+) -> Collection[MediaDiscoveryResponse]:
+    """One page of the queue, without the folders handled since it was last put together.
+
+    The shared copy may be some seconds old; during an add it would still list
+    titles that the count and the add's progress already left behind.
+    """
+
+    queue = await shared_result(("new_media", "pending", media_type), db, lambda session: _all_pending(session, media_type))
+    pending = set((await db.scalars(
+        select(MediaDiscovery.id)
+        .join(MediaDirectory, MediaDirectory.id == MediaDiscovery.media_directory_id)
+        .where(MediaDiscovery.new_media_state == NewMediaState.PENDING, MediaDirectory.exists.is_(True))
+    )).all())
+    items = [item for item in queue if item.id in pending]
+    start = (page - 1) * page_size
+    return Collection(
+        items=items[start : start + page_size], page=page, page_size=page_size,
+        total=len(items), pages=(len(items) + page_size - 1) // page_size,
     )
 
 
@@ -304,11 +348,8 @@ async def _list_discoveries(
     return Collection(items=items, page=page, page_size=page_size, total=total, pages=(total + page_size - 1) // page_size)
 
 
-# The first page the New Media page reads.
-pin_shared_result(
-    ("new_media", "pending", None, 1, 250),
-    lambda session: _list_discoveries(session, state="pending", media_type=None, page=1, page_size=250),
-)
+# The queue the New Media page reads.
+pin_shared_result(("new_media", "pending", None), lambda session: _all_pending(session, None))
 
 
 @router.post("/{discovery_id}/select", response_model=MediaDiscoveryResponse)
@@ -694,8 +735,12 @@ async def _apply_bulk(
     ids: list[UUID],
     action: str,
     client_factory,
+    after_each: Callable[[list[UUID], list[MediaDiscoveryBulkFailure]], Awaitable[bool]] | None = None,
 ) -> tuple[list[UUID], list[MediaDiscoveryBulkFailure]]:
-    """Approve, ignore or restore these discoveries, each committed on its own."""
+    """Approve, ignore or restore these discoveries, each committed on its own.
+
+    ``after_each`` gets what is done so far after every one; False stops the rest.
+    """
 
     approved: list[UUID] = []
     failures: list[MediaDiscoveryBulkFailure] = []
@@ -753,6 +798,8 @@ async def _apply_bulk(
             failures.append(MediaDiscoveryBulkFailure(id=discovery_id, code=exc.code, message=exc.message))
         except OperationalError as exc:
             failures.append(MediaDiscoveryBulkFailure(id=discovery_id, code="DISCOVERY_DATABASE_ERROR", message=str(exc)))
+        if after_each is not None and not await after_each(approved, failures):
+            break
     return approved, failures
 
 
@@ -838,22 +885,32 @@ async def run_add_job(job_id: UUID, ids: list[UUID]) -> None:
             return
         added = failed = 0
         failures: list[str] = []
+
+        async def report(done: int, approved: list[UUID], chunk_failures: list[MediaDiscoveryBulkFailure]) -> bool:
+            summary.update(
+                done=done, added=added + len(approved), failed=failed + len(chunk_failures),
+                failures=(failures + [item.message for item in chunk_failures])[-ADD_JOB_FAILURES_KEPT:],
+            )
+            return await save_checkpoint(
+                progress={"current": done, "total": len(ids), "percent": round(done * 100 / len(ids), 1)},
+                summary=dict(summary),
+            )
+
         for start in range(0, len(ids), ADD_JOB_CHUNK):
             await db.refresh(job)
             if job.status in TERMINAL_JOB_STATES:
                 return
             chunk = ids[start : start + ADD_JOB_CHUNK]
-            succeeded, chunk_failures = await _apply_bulk(db, chunk, "approve", get_tmdb_client_factory())
+            # Reported after every title: each leaves New Media as it is added.
+            succeeded, chunk_failures = await _apply_bulk(
+                db, chunk, "approve", get_tmdb_client_factory(),
+                lambda approved, so_far, start=start: report(start + len(approved) + len(so_far), approved, so_far),
+            )
+            if not await report(start + len(succeeded) + len(chunk_failures), succeeded, chunk_failures):
+                return
             added += len(succeeded)
             failed += len(chunk_failures)
             failures = (failures + [item.message for item in chunk_failures])[-ADD_JOB_FAILURES_KEPT:]
-            done = start + len(chunk)
-            summary.update(done=done, added=added, failed=failed, failures=failures)
-            if not await save_checkpoint(
-                progress={"current": done, "total": len(ids), "percent": round(done * 100 / len(ids), 1)},
-                summary=dict(summary),
-            ):
-                return
         summary["message"] = f"Added {added} to the library" + (f"; {failed} could not be added" if failed else "")
         await save_checkpoint(status=JobStatus.COMPLETED, summary=summary)
 

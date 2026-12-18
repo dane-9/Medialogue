@@ -13,6 +13,9 @@ import { settingsApi } from '../api/modules/settings'
 import { storageApi } from '../api/modules/storage'
 import type { Job, MediaDiscovery, QualityProfile, StorageRoot } from '../types'
 import { useFreshLoad } from '../lib/freshness'
+import { releaseNewMediaCount, setShownNewMediaCount } from '../lib/newMediaCount'
+import { useLiveRefresh } from '../lib/liveRefresh'
+import { parseJobStatusLiveEvent } from '../validation/liveEvents'
 import { CUSTOM_EDITION, EditionDraft, MIXED_PROFILE, Page, THEATRICAL_EDITION, TMDBCandidate, defaultProfileLabel, editionChoices, editionUpdate, libraryListEvents, tmdbPosterUrl, useLiveLibraryRefresh } from './shared'
 import { HeadCheck } from '../components/SelectionBar'
 
@@ -115,12 +118,18 @@ export function NewMediaPage() {
   const load = async (quiet = false) => {
     if (!quiet) setLoading(true)
     try {
-      await fresh(() => discoveryApi.discoveries(), (next) => {
+      // A running add and the list are read and shown together, so its progress
+      // and the folders left always add up.
+      await fresh(async () => {
+        const job = await discoveryApi.currentAddJob().catch(() => null)
+        return { job, next: await discoveryApi.discoveries() }
+      }, ({ job, next }) => {
+        if (job) setAddJob(job)
         rememberList('newMedia', next)
         setItems(next)
         pruneExcluded(next.map((item) => item.id))
         setError('')
-      })
+      }, 'newMedia')
     }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load New Media.') }
     finally { if (!quiet) setLoading(false) }
@@ -143,6 +152,10 @@ export function NewMediaPage() {
   // excludes them too; this guard also prevents an already-loaded stale row
   // from lingering until the next refresh.
   const actionableItems = useMemo(() => items.filter((item) => item.exists), [items])
+
+  // The sidebar shows the length of this list, not a count of its own.
+  useEffect(() => { if (!loading) setShownNewMediaCount(actionableItems.length) }, [loading, actionableItems.length])
+  useEffect(() => releaseNewMediaCount, [])
 
   useEffect(() => {
     if (!selectedId) return
@@ -249,27 +262,20 @@ export function NewMediaPage() {
     finally { setAdding(false) }
   }
 
-  useEffect(() => {
-    let alive = true
-    discoveryApi.currentAddJob().then((job) => { if (alive && job) setAddJob(job) }).catch(() => undefined)
-    return () => { alive = false }
-  }, [])
-
-  useEffect(() => {
-    if (!addJob) return
-    let alive = true
-    let lastDone = Number(addJob.summary?.done ?? 0)
-    const timer = window.setInterval(() => void (async () => {
+  // Follows the add one title at a time: its events say when, a poll covers
+  // any that are missed.
+  const shownDone = Number(addJob?.summary?.done ?? 0)
+  useLiveRefresh(async () => {
+      if (!addJob) return
       try {
         const job = await systemApi.job(addJob.id)
-        if (!alive) return
-        const done = Number(job.summary?.done ?? 0)
-        // Added titles leave the list as each batch finishes.
-        if (done !== lastDone) { lastDone = done; void load(true) }
-        if (['queued', 'running'].includes(job.state)) { setAddJob(job); return }
+        if (['queued', 'running'].includes(job.state)) {
+          if (Number(job.summary?.done ?? 0) !== shownDone) await load(true)
+          return
+        }
+        await load(true)
         setAddJob(null)
         window.dispatchEvent(new Event('medialogue-new-media-changed'))
-        await load(true)
         const added = Number(job.summary?.added ?? 0)
         const failures = Array.isArray(job.summary?.failures) ? job.summary.failures as string[] : []
         const failed = Number(job.summary?.failed ?? 0)
@@ -277,10 +283,11 @@ export function NewMediaPage() {
         if (failed) setError(`${failed} could not be added: ${[...new Set(failures)].join(' ')}`)
         else if (job.state !== 'completed') setError(job.error || 'Adding stopped before it finished; the folders not added are still here.')
       } catch { /* the next tick retries */ }
-    })(), 2000)
-    return () => { alive = false; window.clearInterval(timer) }
-  // Follows one job: a new id restarts the poll; progress updates do not.
-  }, [addJob?.id])
+  }, {
+    events: ['job.status'],
+    when: (event) => parseJobStatusLiveEvent(event.data)?.data.job_type === 'new_media_add',
+    coalesceMs: 250, pollMs: 2000, enabled: Boolean(addJob),
+  })
 
   const choose = async (item: MediaDiscovery, candidate: TMDBCandidate) => {
     setError('')
