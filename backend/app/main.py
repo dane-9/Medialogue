@@ -24,6 +24,7 @@ from app.db.bootstrap import (
     ensure_quality_definitions,
     mark_running_jobs_interrupted,
 )
+from app.core.garbage_collection import configure_garbage_collection
 from app.core.loop_stalls import watch_event_loop
 from app.db import session as db_session
 from app.db.session import configure_database
@@ -114,6 +115,7 @@ async def lifespan(_: FastAPI):
         # database, so a failure stops startup instead of being a warning.
         logger.critical("database bootstrap failed; refusing to start", exc_info=True)
         raise
+    configure_garbage_collection()
     stop_event = asyncio.Event()
     poll_task = asyncio.create_task(_qbittorrent_poll_loop(stop_event))
     scheduler_task = asyncio.create_task(run_scheduler_loop(stop_event))
