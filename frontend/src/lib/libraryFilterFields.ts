@@ -26,7 +26,7 @@ export const showFilterFields: FilterField<Show>[] = [
   { key: 'title', label: 'Title', kind: 'string', get: (show) => show.title },
   { key: 'year', label: 'Year', kind: 'number', get: (show) => show.year },
   { key: 'monitored', label: 'Monitored', kind: 'bool', get: (show) => show.monitored !== false },
-  { key: 'status', label: 'Status', kind: 'exact', choices: ['Present', 'Missing'], get: (show) => show.status },
+  { key: 'status', label: 'Status', kind: 'exact', choices: ['Present', 'Missing', 'Unreleased'], get: (show) => show.status },
   { key: 'seasons', label: 'Seasons', kind: 'number', get: (show) => show.seasons },
   { key: 'episodesPresent', label: 'Episodes present', kind: 'number', get: (show) => show.episodesPresent },
   { key: 'episodesTotal', label: 'Episodes total', kind: 'number', get: (show) => show.episodesTotal },

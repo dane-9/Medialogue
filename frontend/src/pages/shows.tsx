@@ -156,7 +156,7 @@ function ShowTable({ items, selected, onToggle, onSelectAll, onClear, onContext 
         <span className="media-table-year">{show.year || ''}</span>
       </div></td>
       <td className="media-table-count">{show.seasons}</td>
-      <td className="media-table-count">{show.episodesPresent} / {show.episodesTotal}{missing > 0 && <span className="media-table-missing">{missing} missing</span>}</td>
+      <td className="media-table-count">{show.status === 'Unreleased' ? '—' : `${show.episodesPresent} / ${show.episodesTotal}`}{missing > 0 && <span className="media-table-missing">{missing} missing</span>}</td>
       <td><span className="media-table-badges"><Badge tone={statusTone(show.status)}>{show.status}</Badge>{problems > 0 && <Badge tone="red">{problems} problem{problems === 1 ? '' : 's'}</Badge>}</span></td>
       <td><QbitStatusBadge status={show.torrentStatus} showState /></td>
       {plexAvailable && <td><Badge tone={statusTone(show.plex)}>{show.plex}</Badge></td>}
@@ -170,10 +170,10 @@ const ShowCard = memo(function ShowCard({ show, selected, onToggle, onContext, u
   return <article className={`media-card ${selected ? 'media-selected' : ''} ${needsAttention(show.status) ? 'media-attention' : ''}`} onContextMenu={(event) => onContext(event, show.id)}><SelectCheck checked={selected} label={show.title} onToggle={(modifiers) => onToggle(show.id, modifiers)} /><Link className="media-card-link" to={`/shows/${show.id}`} onMouseDown={(event) => { if (event.shiftKey) event.preventDefault() }} onClick={(event) => { if (event.ctrlKey || event.metaKey || event.shiftKey) { event.preventDefault(); onToggle(show.id, event) } }}><div className={`poster poster-${show.id} ${show.poster ? 'poster-has-image' : 'poster-empty'}`}><PosterImage reference={show.poster} title={show.title} size="w342" />{!show.poster && <span className="poster-fallback-title">{show.title}</span>}{(show.incomingCount ?? 0) > 0 && <span className="poster-progress" aria-hidden="true"><span style={{ width: `${show.incomingProgress ?? 0}%` }} /></span>}{(show.incomingCount ?? 0) > 0 && <Tooltip asChild content={`Downloading ${show.incomingCount === 1 ? 'a season' : `${show.incomingCount} downloads`} · ${Math.round(show.incomingProgress ?? 0)}%`}><span className="incoming-mark" aria-label={`Downloading, ${Math.round(show.incomingProgress ?? 0)}%`}><Icon name="download" size={13} /><span>{Math.round(show.incomingProgress ?? 0)}%</span></span></Tooltip>}<span className="poster-marks"><span className="media-card-actions" aria-label={`Actions for ${show.title}`}><UpgradeCheckButton title={show.title} candidateId={upgradeId} state={upgradeState} onCheck={() => onCheckUpgrade(show)} /></span><TitleMarks title={show.title} problems={show.problemCount ?? 0} replaceKey={replaceKey} /><MonitorMark monitored={show.monitored !== false} /></span></div><div className="media-card-body"><div className="media-card-meta"><QbitStatusBadge status={show.torrentStatus} compact />{plexAvailable && <Tooltip content={`Plex ${show.plex}`}><Badge tone={statusTone(show.plex)} className="media-card-secondary-badge">Plex</Badge></Tooltip>}</div><div className="media-card-title"><strong>{show.title}</strong><span>{show.year || 'Year unknown'}</span></div>{/* The count and its completeness are one fact, so they are one control: the
                   pill fills to the proportion present and is coloured by whether any
                   are missing. A separate bar repeated what the numbers already said. */}
-              <div className={`episode-progress ${percent === 100 ? 'complete' : 'incomplete'}`} title={`${show.episodesPresent} of ${show.episodesTotal} episodes present`}>
+              <div className={`episode-progress ${show.status === 'Unreleased' ? '' : percent === 100 ? 'complete' : 'incomplete'}`} title={show.status === 'Unreleased' ? 'No episode has been released yet' : `${show.episodesPresent} of ${show.episodesTotal} episodes present`}>
                 <span className="episode-progress-fill" style={{ width: `${Math.max(0, Math.min(100, percent))}%` }} />
                 <span className="episode-progress-label">Episodes</span>
-                <strong>{show.episodesPresent} / {show.episodesTotal}</strong>
+                <strong>{show.status === 'Unreleased' ? 'Unreleased' : `${show.episodesPresent} / ${show.episodesTotal}`}</strong>
               </div></div></Link></article>
 })
 
@@ -317,10 +317,11 @@ export function ShowDetailPage({ id }: { id: string }) {
     ? [...new Map(selectedSeason.episodes.flatMap((episode) => episode.media).filter((media) => media.showReleaseId).map((media) => [media.showReleaseId, media])).values()]
     : []
   const selectedDownloads = (show.incomingDownloads ?? []).filter((item) => item.seasonNumber === selectedSeason?.seasonNumber)
-  const visibleEpisodes = selectedSeason?.episodes.filter((episode) => episodeFilter === 'all' || episodeFilter === 'missing' && episode.status !== 'Present' || episodeFilter === 'problems' && episode.media.filter((media) => media.exists).length > 1) ?? []
+  const visibleEpisodes = selectedSeason?.episodes.filter((episode) => episodeFilter === 'all' || episodeFilter === 'missing' && episode.status === 'Missing' || episodeFilter === 'problems' && episode.media.filter((media) => media.exists).length > 1) ?? []
   const missing = show.episodesMissing ?? Math.max(0, show.episodesTotal - show.episodesPresent)
   // Only states worth acting on: "Present" is the default for a show you are looking at.
-  const heroStatus = needsAttention(show.status)
+  const heroStatus = needsAttention(show.status) || show.status === 'Unreleased'
+  const unreleased = seasons.reduce((sum, season) => sum + (season.counted ? season.unreleasedCount ?? 0 : 0), 0)
   const problems = show.problems ?? []
   const openOrdering = () => { setOrderingOpen(true); void loadOrderings() }
   return <Page title={show.title} subtitle={`${show.year || 'Year unknown'} · ${show.tmdbId ? `TMDB ${show.tmdbId}` : show.id}`} back={backLabel} backTo={backTo} action={<Button variant="ghost" icon="blocklist" onClick={() => setBlocklisting(true)}>Add to Blocklist</Button>}>
@@ -348,6 +349,7 @@ export function ShowDetailPage({ id }: { id: string }) {
           <p className="detail-description">{show.overview ?? 'Episode presence is tracked independently while every file stays at its existing path.'}</p>
           <div className="detail-factline">
             <span>{show.episodesPresent} / {show.episodesTotal} episodes · {show.seasons} season{show.seasons === 1 ? '' : 's'}</span>
+            {unreleased > 0 && <span>{unreleased} not released yet</span>}
             <span>Last observed {formatEvidenceDate(show.lastObservedAt)}</span>
             {show.tmdbId ? <a href={`https://www.themoviedb.org/tv/${show.tmdbId}`} target="_blank" rel="noreferrer">TMDB <Icon name="external" size={12} /></a> : null}
             {show.tvdbId ? <a href={`https://thetvdb.com/dereferrer/series/${show.tvdbId}`} target="_blank" rel="noreferrer">TVDB <Icon name="external" size={12} /></a> : null}
@@ -371,11 +373,11 @@ export function ShowDetailPage({ id }: { id: string }) {
       <Panel className="season-panel">
         {seasons.length ? <div className="season-tabs" role="tablist" aria-label="Seasons">
           {/* Specials last: they are the extras, not where the show starts. */}
-          {[...seasons].sort((a, b) => (a.seasonNumber === 0 ? 1 : 0) - (b.seasonNumber === 0 ? 1 : 0) || a.seasonNumber - b.seasonNumber).map((season) => <div role="presentation" key={season.id} className={`season-tab ${selectedSeason?.id === season.id ? 'selected' : ''} ${season.missingCount ? 'incomplete' : 'complete'}`}>
+          {[...seasons].sort((a, b) => (a.seasonNumber === 0 ? 1 : 0) - (b.seasonNumber === 0 ? 1 : 0) || a.seasonNumber - b.seasonNumber).map((season) => <div role="presentation" key={season.id} className={`season-tab ${selectedSeason?.id === season.id ? 'selected' : ''} ${season.missingCount ? 'incomplete' : season.episodeCount ? 'complete' : 'unreleased'}`}>
             <MonitorMark monitored={season.monitored} title={seasonName(season)} onToggle={(value) => void setSeasonMonitored(season, value)} />
             <button type="button" role="tab" aria-selected={selectedSeason?.id === season.id} onClick={() => { setSelectedSeasonId(season.id); setEpisodeFilter('all') }}>
             {seasonName(season)}
-            <span className="season-tab-count">{season.presentCount}/{season.episodeCount}</span>
+            <span className="season-tab-count">{season.episodeCount || !season.unreleasedCount ? `${season.presentCount}/${season.episodeCount}` : 'Unreleased'}</span>
             {(() => {
               const downloading = (show.incomingDownloads ?? []).filter((item) => item.seasonNumber === season.seasonNumber)
               if (!downloading.length) return null
@@ -398,13 +400,13 @@ export function ShowDetailPage({ id }: { id: string }) {
           <div className="episode-table-wrap"><table className="data-table episode-table"><tbody>{visibleEpisodes.map((episode) => {
             const media = episode.media[0]
             return <tr key={episode.id}>
-              <td className="episode-date-cell">{episode.airDate ? formatAirDate(episode.airDate) : '—'}</td>
+              <td className="episode-date-cell">{episode.airDate ? formatAirDate(episode.airDate) : episode.status === 'Unreleased' ? 'No date yet' : '—'}</td>
               <td><div className="episode-title-cell">{media && <span className="episode-file-name">{fileName(media.path).replace(/\.[a-z0-9]{2,4}$/i, '')}</span>}<strong><span className="episode-code">E{String(episode.episodeNumber).padStart(2, '0')}</span>{episode.title || 'Untitled episode'}</strong></div></td>
               <td><div className="episode-media-cell">
                 {media ? <Tooltip content={media.path}><strong>{episode.quality || fileName(media.path)}</strong></Tooltip> : <span className="muted">—</span>}
                 {media && (media.mappedEpisodeNumbers.length > 1 || media.manualMapping) && <div className="badge-row compact">{media.mappedEpisodeNumbers.length > 1 && <Badge tone="blue">Multi-episode</Badge>}{media.manualMapping && <Badge tone="neutral">Manual mapping</Badge>}</div>}
               </div></td>
-              <td>{selectedDownloads.length && !media
+              <td>{selectedDownloads.length && episode.status === 'Missing'
                 ? <Badge tone="blue">Downloading</Badge>
                 : <Badge tone={statusTone(episode.status)}>{episode.status}</Badge>}</td>
               <td className="episode-map-cell">{media && <Tooltip content="Map this file to other episodes"><button type="button" className="icon-button" aria-label={`Map ${media.path}`} onClick={() => editMapping(media, selectedSeason)}><Icon name="shuffle" size={14} /></button></Tooltip>}</td>

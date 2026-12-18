@@ -38,6 +38,7 @@ from app.schemas.shows import (
     TMDBShowLookupResponse,
 )
 from app.schemas.torrent_status import MediaTorrentStatusResponse
+from app.services.episode_release import last_released_by_show, release_day, released, released_episode_ids
 from app.services.plex_discover import lookup_tmdb_ratings
 from app.services.events import scope_predicate, show_event_scope
 from app.services.libraries import title_category
@@ -72,16 +73,37 @@ def _counted_episodes(show: Show) -> list[Episode]:
     Medialogue keeps searching for something; a season you have finished
     collecting is normally unmonitored and must still count, or a show you fully
     own would silently shrink from 19/19 to 9/9.
+
+    Episodes that are not out yet are left out: nobody can have them.
     """
 
     counted_seasons = {season.id for season in show.seasons if season.counted}
-    return [episode for episode in show.episodes if episode.season_id in counted_seasons]
+    out = released_episode_ids(show.episodes)
+    return [
+        episode for episode in show.episodes
+        if episode.season_id in counted_seasons and (episode.presence_state == PresenceState.PRESENT or episode.id in out)
+    ]
+
+
+def _state(*, total: int, present: int, any_present: bool, unreleased: bool) -> str:
+    """``unreleased``: the counted seasons do list episodes, none of them out."""
+
+    if total:
+        return "Missing" if present < total else "Present"
+    if any_present:
+        return "Present"
+    return "Unreleased" if unreleased else "Missing"
+
 
 def _show_state(show: Show) -> str:
     counted = _counted_episodes(show)
-    if not counted:
-        return "Present" if any(episode.presence_state == PresenceState.PRESENT for episode in show.episodes) else "Missing"
-    return "Missing" if any(episode.presence_state != PresenceState.PRESENT for episode in counted) else "Present"
+    counted_seasons = {season.id for season in show.seasons if season.counted}
+    return _state(
+        total=len(counted),
+        present=sum(episode.presence_state == PresenceState.PRESENT for episode in counted),
+        any_present=any(episode.presence_state == PresenceState.PRESENT for episode in show.episodes),
+        unreleased=any(episode.season_id in counted_seasons for episode in show.episodes),
+    )
 
 
 def _show_release_ids(show: Show) -> set[UUID]:
@@ -155,20 +177,25 @@ async def _list_summaries(db: AsyncSession, shows: list[Show]) -> list[ShowSumma
     show_ids = [show.id for show in shows]
     counted = Season.counted.is_(True)
     present = Episode.presence_state == PresenceState.PRESENT
+    today = release_day()
+    last = last_released_by_show(today, show_ids)
+    out = released(today, last)
     episode_rows = (
         await db.execute(
             select(
                 Episode.show_id,
-                func.count(Episode.id).filter(counted),
+                func.count(Episode.id).filter(counted & (present | out)),
                 func.count(Episode.id).filter(counted & present),
                 func.count(Episode.id).filter(present),
+                func.count(Episode.id).filter(counted),
             )
             .join(Season, Season.id == Episode.season_id)
+            .outerjoin(last, last.c.show_id == Episode.show_id)
             .where(Episode.show_id.in_(show_ids))
             .group_by(Episode.show_id)
         )
     ).all()
-    episodes = {show_id: (total, counted_present, any_present) for show_id, total, counted_present, any_present in episode_rows}
+    episodes = {show_id: tuple(counts) for show_id, *counts in episode_rows}
     season_counts = dict(
         (
             await db.execute(
@@ -214,11 +241,8 @@ async def _list_summaries(db: AsyncSession, shows: list[Show]) -> list[ShowSumma
     items = []
     for index, show in enumerate(shows):
         await pause_every(index)
-        total, counted_present, any_present = episodes.get(show.id, (0, 0, 0))
-        if not total:
-            state = "Present" if any_present else "Missing"
-        else:
-            state = "Missing" if counted_present < total else "Present"
+        total, counted_present, any_present, listed = episodes.get(show.id, (0, 0, 0, 0))
+        state = _state(total=total, present=counted_present, any_present=bool(any_present), unreleased=bool(listed))
         plex_state = overall_show_plex_state(plex_states.get(show.id, ()))
         items.append(
             ShowSummaryResponse(
@@ -862,6 +886,7 @@ async def _season_responses(
         release_ids = _show_release_ids(show)
         release_statuses = await release_torrent_statuses(db, release_ids, media_type="shows")
     result: list[SeasonResponse] = []
+    out = released_episode_ids(show.episodes)
     for season in sorted(show.seasons, key=lambda item: item.season_number):
         episode_rows: list[EpisodeResponse] = []
         for episode in sorted(season.episodes, key=lambda item: item.episode_number):
@@ -908,11 +933,13 @@ async def _season_responses(
                 tmdb_id=episode.tmdb_id,
                 tvdb_id=episode.tvdb_id,
                 presence_state=episode.presence_state.value,
+                released=episode.id in out,
                 revision=episode.revision,
                 quality=best_quality,
                 media=media_rows,
             ))
         present = sum(item.presence_state == PresenceState.PRESENT.value for item in episode_rows)
+        total = sum(item.presence_state == PresenceState.PRESENT.value or item.released for item in episode_rows)
         result.append(SeasonResponse(
             id=season.id,
             season_number=season.season_number,
@@ -920,9 +947,10 @@ async def _season_responses(
             monitored=season.monitored,
             counted=season.counted,
             revision=season.revision,
-            episode_count=len(episode_rows),
+            episode_count=total,
             present_count=present,
-            missing_count=len(episode_rows) - present,
+            missing_count=total - present,
+            unreleased_count=len(episode_rows) - total,
             episodes=episode_rows,
         ))
     return result

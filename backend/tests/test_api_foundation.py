@@ -1,3 +1,4 @@
+from datetime import date
 import asyncio
 import os
 import shutil
@@ -83,8 +84,8 @@ class FakeTMDBClient:
 
     async def get_season(self, tmdb_id: int, season_number: int):
         return [
-            TMDBEpisodeMetadata(1001, season_number, 1, "Episode One", None, "One"),
-            TMDBEpisodeMetadata(1002, season_number, 2, "Episode Two", None, "Two"),
+            TMDBEpisodeMetadata(1001, season_number, 1, "Episode One", date(2019, 11, 15), "One"),
+            TMDBEpisodeMetadata(1002, season_number, 2, "Episode Two", date(2019, 11, 15), "Two"),
         ]
 
     async def close(self):

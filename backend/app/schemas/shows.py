@@ -8,7 +8,7 @@ from app.models.domain import IdentityState, PresenceState, ReleaseScope, Severi
 from app.schemas.movies import MovieTorrentHistoryResponse
 from app.schemas.torrent_status import MediaTorrentStatusResponse
 
-ShowCollectionState = Literal["Present", "Missing"]
+ShowCollectionState = Literal["Present", "Missing", "Unreleased"]
 ShowPlexState = Literal[
     "matched",
     "pending",
@@ -90,6 +90,8 @@ class EpisodeResponse(BaseModel):
     tmdb_id: int | None = None
     tvdb_id: int | None = None
     presence_state: PresenceState
+    #: Out already. Only then can it be missing, or count toward a total.
+    released: bool = True
     revision: int
     quality: str | None = None
     media: list[EpisodeMediaResponse] = Field(default_factory=list)
@@ -105,6 +107,8 @@ class SeasonResponse(BaseModel):
     episode_count: int
     present_count: int
     missing_count: int
+    #: Announced but not out: in none of the counts above.
+    unreleased_count: int = 0
     episodes: list[EpisodeResponse] = Field(default_factory=list)
 
 

@@ -4032,6 +4032,11 @@
             ],
             "title": "Quality"
           },
+          "released": {
+            "default": true,
+            "title": "Released",
+            "type": "boolean"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -11758,6 +11763,11 @@
               }
             ],
             "title": "Title"
+          },
+          "unreleased_count": {
+            "default": 0,
+            "title": "Unreleased Count",
+            "type": "integer"
           }
         },
         "required": [
@@ -12142,7 +12152,8 @@
           "state": {
             "enum": [
               "Present",
-              "Missing"
+              "Missing",
+              "Unreleased"
             ],
             "title": "State",
             "type": "string"
@@ -12681,7 +12692,8 @@
           "state": {
             "enum": [
               "Present",
-              "Missing"
+              "Missing",
+              "Unreleased"
             ],
             "title": "State",
             "type": "string"

@@ -8,6 +8,7 @@ renumber the existing rows rather than rebuild the show.
 
 from __future__ import annotations
 
+from datetime import date
 import asyncio
 import os
 import shutil
@@ -68,7 +69,7 @@ class FakeTMDB:
                 season_number=1,
                 episode_number=index + 1,
                 title=f"Episode {index + 1}",
-                air_date=None,
+                air_date=date(2010, 1, 1),
             )
             for index in range(len(EPISODE_IDS))
         ]
@@ -110,7 +111,7 @@ class FakeTMDB:
                             season_number=1,
                             episode_number=index + 1,
                             title=f"Segment {index + 1}",
-                            air_date=None,
+                            air_date=date(2010, 1, 1),
                         )
                         for index in range(16)
                     ),
@@ -129,7 +130,7 @@ class FakeTMDB:
                         season_number=season_number,
                         episode_number=index + 1,
                         title=f"Episode {offset + index + 1}",
-                        air_date=None,
+                        air_date=date(2010, 1, 1),
                     )
                     for index in range(4)
                 ),

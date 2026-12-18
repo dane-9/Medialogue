@@ -40,7 +40,7 @@ export function mapEpisode(value: EpisodeDto): Episode {
     airDate: value.air_date ?? undefined,
     tmdbId: value.tmdb_id ?? undefined,
     tvdbId: value.tvdb_id ?? undefined,
-    status: statuses[value.presence_state],
+    status: value.presence_state === 'missing' && value.released === false ? 'Unreleased' : statuses[value.presence_state],
     revision: value.revision,
     quality: value.quality ?? undefined,
     media: (value.media ?? []).map(mapEpisodeMedia),
@@ -58,6 +58,7 @@ export function mapSeason(value: SeasonDto): Season {
     episodeCount: value.episode_count,
     presentCount: value.present_count,
     missingCount: value.missing_count,
+    unreleasedCount: value.unreleased_count ?? 0,
     episodes: (value.episodes ?? []).map(mapEpisode),
   }
 }

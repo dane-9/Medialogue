@@ -12,5 +12,6 @@ export function statusTone(status: string): StatusTone {
 }
 
 export function needsAttention(status: string): boolean {
-  return statusTone(status) !== 'green'
+  // Nothing to act on until it is out.
+  return statusTone(status) !== 'green' && status !== 'Unreleased'
 }

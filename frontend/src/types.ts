@@ -303,7 +303,7 @@ export interface Episode {
   airDate?: string
   tmdbId?: number
   tvdbId?: number
-  status: 'Present' | 'Missing'
+  status: 'Present' | 'Missing' | 'Unreleased'
   revision: number
   quality?: string
   media: EpisodeMedia[]
@@ -320,6 +320,8 @@ export interface Season {
   episodeCount: number
   presentCount: number
   missingCount: number
+  /** Announced but not out yet: in none of the counts above. */
+  unreleasedCount?: number
   episodes: Episode[]
 }
 
@@ -347,7 +349,7 @@ export interface Show {
   episodesPresent: number
   episodesTotal: number
   episodesMissing?: number
-  status: 'Present' | 'Missing'
+  status: 'Present' | 'Missing' | 'Unreleased'
   plex: 'Verified' | 'Pending' | 'Not in Plex' | 'Multiple versions' | 'Conflict' | 'Unavailable'
   tmdbId?: number
   tvdbId?: number

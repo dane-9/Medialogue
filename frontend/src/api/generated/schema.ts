@@ -4726,6 +4726,11 @@ export interface components {
             presence_state: components["schemas"]["PresenceState"];
             /** Quality */
             quality?: string | null;
+            /**
+             * Released
+             * @default true
+             */
+            released: boolean;
             /** Revision */
             revision: number;
             /** Season Number */
@@ -7352,6 +7357,11 @@ export interface components {
             season_number: number;
             /** Title */
             title?: string | null;
+            /**
+             * Unreleased Count
+             * @default 0
+             */
+            unreleased_count: number;
         };
         /** SeasonUpdate */
         SeasonUpdate: {
@@ -7482,7 +7492,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "Present" | "Missing";
+            state: "Present" | "Missing" | "Unreleased";
             /** Storage Roots */
             storage_roots?: components["schemas"]["ShowStorageRootResponse"][];
             /** Title */
@@ -7682,7 +7692,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "Present" | "Missing";
+            state: "Present" | "Missing" | "Unreleased";
             /** Title */
             title: string;
             /** Tmdb Episode Group Id */

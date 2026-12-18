@@ -69,4 +69,15 @@ describe('Show page', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Season 2/ }))
     expect(container.querySelector('.episode-file-name')).toBeNull()
   })
+
+  it('does not call episodes that are not out yet missing', async () => {
+    const soon = { ...episode(3, 1, 'TBA', []), airDate: undefined, status: 'Unreleased' }
+    api.show.mockResolvedValue({ ...andor, seasonDetail: [...andor.seasonDetail, { ...season(3, [soon]), episodeCount: 0, missingCount: 0, unreleasedCount: 1 }] })
+    const { container } = renderPage(<ShowDetailPage id="andor" />)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Season 3 Unreleased' }))
+    expect(container.querySelector('.episode-date-cell')?.textContent).toBe('No date yet')
+    expect(screen.getByText('1 not released yet')).toBeTruthy()
+    fireEvent.click(within(container.querySelector('.season-bar') as HTMLElement).getByText('Missing'))
+    expect(screen.getByText('No episodes match this filter.')).toBeTruthy()
+  })
 })

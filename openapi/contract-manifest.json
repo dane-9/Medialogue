@@ -1,5 +1,5 @@
 {
   "generator": "openapi-typescript@7.13.0",
-  "openapi_sha256": "942de64c43838a294ada4312fea5f3a3ce7cd16641a50b3e917f90991920dfeb",
-  "typescript_sha256": "a104c91f2dde766c1e3892672328f43c0485fcfecc6d088f16180582cdc39ede"
+  "openapi_sha256": "820dd37db130fbfed0721de46454e7c37e0174d6e2b9dd84a8f9608a4ed12ccc",
+  "typescript_sha256": "eded4fb08406af9c54530f6d75f20f5ace832caf96e66f9696895815d113abca"
 }
