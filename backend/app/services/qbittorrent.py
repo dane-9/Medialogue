@@ -23,6 +23,7 @@ from uuid import UUID
 from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cooperate import PAUSE_EVERY, pause_every, read_in_parts
 from app.db import session as db_session
 from app.integrations.qbittorrent import (
     QBittorrentAuthError,
@@ -41,6 +42,7 @@ from app.models.domain import (
     Severity,
     StorageRoot,
     Torrent,
+    TorrentArchiveState,
     TorrentClientObservation,
 )
 from app.services.events import create_event, publish_live_event
@@ -498,7 +500,8 @@ def _unchanged_since_restart(
         and observed.complete
         and (torrent.metadata_json or {}).get("completed")
         and float(prior.progress or 0) >= 1
-        and torrent_archive_complete(torrent)
+        # Reading and checking the archive itself is left to the full processing.
+        and torrent.archive_state == TorrentArchiveState.ARCHIVED
         and not path_check_pending(torrent)
         and state(prior.state) == state(observed.state)
         and torrent.name == observed.name
@@ -597,20 +600,15 @@ async def _poll_download_client(
         )
     ]
     mapping_by_id = {mapping.id: mapping for mapping in mappings}
-    prior_rows = (
-        await db.scalars(
-            select(TorrentClientObservation)
-            .where(TorrentClientObservation.download_client_id == client.id)
-        )
-    ).all()
-    prior_by_hash: dict[str, TorrentClientObservation] = {}
-    for row in prior_rows:
-        prior_by_hash.setdefault(row.torrent_id.hex, row)
-    prior_torrents = (
-        await db.scalars(select(Torrent).where(Torrent.id.in_({row.torrent_id for row in prior_rows})))
-    ).all() if prior_rows else []
-    prior_hash_by_torrent = {torrent.id: torrent.info_hash.lower() for torrent in prior_torrents}
-    prior_torrent_by_id = {torrent.id: torrent for torrent in prior_torrents}
+    prior_pairs = await read_in_parts(
+        db,
+        select(TorrentClientObservation, Torrent)
+        .join(Torrent, Torrent.id == TorrentClientObservation.torrent_id)
+        .where(TorrentClientObservation.download_client_id == client.id),
+    )
+    prior_rows = [row for row, _torrent in prior_pairs]
+    prior_torrent_by_id = {torrent.id: torrent for _row, torrent in prior_pairs}
+    prior_hash_by_torrent = {torrent.id: torrent.info_hash.lower() for torrent in prior_torrent_by_id.values()}
     prior_by_hash = {
         prior_hash_by_torrent[row.torrent_id]: row
         for row in prior_rows
@@ -631,7 +629,10 @@ async def _poll_download_client(
     # Path scope is computed once per torrent and reused below. Tracker detail
     # is only fetched for torrents Medialogue manages: a client can hold
     # thousands of unrelated torrents that must not cost requests.
-    scopes = {item.info_hash.lower(): scope_of(item) for item in observations}
+    scopes = {}
+    for index, item in enumerate(observations):
+        await pause_every(index)
+        scopes[item.info_hash.lower()] = scope_of(item)
     managed = [item for item in observations if scopes[item.info_hash.lower()][3]]
     active_hashes = {item.info_hash.lower() for item in managed if _tracker_is_active(item)}
     current_hashes: set[str] = set()
@@ -666,13 +667,18 @@ async def _poll_download_client(
         ),
         active_hashes=active_hashes,
     )
+    with_archive_files = await asyncio.to_thread(
+        lambda: {torrent.id for torrent in prior_torrent_by_id.values() if _archive_files_present(torrent)}
+    )
     relevant_count = added = completed = ignored = removed = processing_errors = 0
     completed_upgrade_torrent_ids: set[UUID] = set()
     failed_downloads: list[tuple[UUID, str]] = []
     detail_adapter = None
     # The lazily opened detail connection must close even when a later stage raises.
     try:
-        for observed, process_now in in_order():
+        for index, (observed, process_now) in enumerate(in_order()):
+            if index and index % PAUSE_EVERY == 0:
+                await db.commit()  # live numbers so far, in small saves that let other requests in
             info_hash = observed.info_hash.lower()
             current_hashes.add(info_hash)
             reported_content, resolved_content, mapping_id, in_scope = scopes[info_hash]
@@ -775,7 +781,7 @@ async def _poll_download_client(
                 and (unchanged or catching_up)
                 and prior is not None
                 and prior.is_present
-                and _archive_files_present(prior_torrent)
+                and prior.torrent_id in with_archive_files
                 and info_hash not in detail_due
                 and not observed.checking
                 and str(observed.state or "").casefold() not in {"error", "missingfiles", "moving"}

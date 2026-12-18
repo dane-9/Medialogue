@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import Settings
@@ -37,6 +37,7 @@ from app.models.domain import (
     ShowRelease,
     ShowReleaseTorrent,
     Torrent,
+    TorrentArchiveState,
     TorrentClientObservation,
 )
 
@@ -1537,6 +1538,13 @@ def test_after_a_restart_live_numbers_come_first_and_routine_work_is_spread(clie
     monkeypatch.setattr(qbit_service, "_tracker_detail_batch", nothing_due)
     asyncio.run(_poll_once(qbit_service, FakeQBitBehavior(torrents=[seeding(index) for index in range(4)])))
     assert len(processed) == 4
+
+    async def archived() -> None:
+        async with db_session.async_session_factory() as db:
+            await db.execute(update(Torrent).values(archive_state=TorrentArchiveState.ARCHIVED))
+            await db.commit()
+
+    asyncio.run(archived())
 
     def restart() -> None:
         qbit_service._SETTLED.clear()

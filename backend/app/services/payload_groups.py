@@ -19,6 +19,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cooperate import pause_every, read_in_parts
 from app.models.domain import (
     AssociationType,
     MovieReleaseTorrent,
@@ -85,13 +86,12 @@ async def refresh_payload_groups(db: AsyncSession) -> int:
     global _last_refresh
     _last_refresh = time.monotonic()
 
-    rows = (
-        await db.execute(
-            select(TorrentClientObservation, Torrent)
-            .join(Torrent, Torrent.id == TorrentClientObservation.torrent_id)
-            .where(TorrentClientObservation.is_present.is_(True))
-        )
-    ).all()
+    rows = await read_in_parts(
+        db,
+        select(TorrentClientObservation, Torrent)
+        .join(Torrent, Torrent.id == TorrentClientObservation.torrent_id)
+        .where(TorrentClientObservation.is_present.is_(True)),
+    )
     if not rows:
         return 0
     torrents: dict[UUID, Torrent] = {torrent.id: torrent for _observation, torrent in rows}
@@ -136,12 +136,16 @@ async def refresh_payload_groups(db: AsyncSession) -> int:
     path_owner: dict[str, UUID] = {}
     stale_identity: list[tuple[UUID, Torrent, UUID, str]] = []
     identities: dict[UUID, set[tuple[int, int]]] = {}
-    for observation, torrent in rows:
+    # Resolving a path asks the disk, so all of them are done in a worker thread.
+    paths = {str(observation.resolved_save_path or "").strip() for observation, _torrent in rows} - {""}
+    path_keys = await asyncio.to_thread(lambda: {path: _path_key(path) for path in paths})
+    for index, (observation, torrent) in enumerate(rows):
+        await pause_every(index)
         metadata = torrent.metadata_json or {}
         resolved = str(observation.resolved_save_path or "").strip()
         if not resolved or not str(metadata.get("content_path") or "").strip():
             continue
-        key = _path_key(resolved)
+        key = path_keys[resolved]
         if key in path_owner:
             union(torrent.id, path_owner[key])
         else:

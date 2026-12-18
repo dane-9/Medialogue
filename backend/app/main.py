@@ -24,6 +24,7 @@ from app.db.bootstrap import (
     ensure_quality_definitions,
     mark_running_jobs_interrupted,
 )
+from app.core.loop_stalls import watch_event_loop
 from app.db import session as db_session
 from app.db.session import configure_database
 from app.models.auth import AdminUser
@@ -64,25 +65,6 @@ logger = logging.getLogger(__name__)
 
 #: A request slower than this is logged, with how long it took.
 SLOW_REQUEST_MS = 1000
-#: The event loop runs every request and background loop in turn; a stall this
-#: long means something ran without letting anything else in.
-LOOP_STALL_MS = 250
-
-
-async def _event_loop_lag_monitor(stop_event: asyncio.Event) -> None:
-    """Log when the event loop was blocked, so a slow page can be traced to its cause."""
-
-    loop = asyncio.get_running_loop()
-    interval = 0.5
-    while not stop_event.is_set():
-        started = loop.time()
-        try:
-            await asyncio.wait_for(stop_event.wait(), timeout=interval)
-        except TimeoutError:
-            pass
-        stalled_ms = (loop.time() - started - interval) * 1000
-        if stalled_ms >= LOOP_STALL_MS:
-            logger.warning("event loop blocked for %d ms", stalled_ms, extra={"stalled_ms": round(stalled_ms)})
 
 
 @asynccontextmanager
@@ -143,7 +125,7 @@ async def lifespan(_: FastAPI):
         for library_id, kind in library_rows
     )
     results_task = asyncio.create_task(run_shared_results_refresher(stop_event, extra_pins=library_results))
-    lag_task = asyncio.create_task(_event_loop_lag_monitor(stop_event))
+    lag_task = asyncio.create_task(watch_event_loop(stop_event))
     try:
         yield
     finally:

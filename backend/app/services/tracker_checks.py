@@ -91,7 +91,7 @@ async def _tracker_detail_batch(
     if not info_hashes or budget <= 0:
         return set()
     lowered = [value.lower() for value in info_hashes]
-    rows: list[tuple[str, dict | None]] = []
+    rows: list[tuple[str, str | None]] = []
     # Chunked so a very large client cannot exceed SQLite's variable limit.
     for index in range(0, len(lowered), 500):
         chunk = lowered[index : index + 500]
@@ -99,11 +99,11 @@ async def _tracker_detail_batch(
             (row[0], row[1])
             for row in (
                 await db.execute(
-                    select(Torrent.info_hash, Torrent.metadata_json).where(Torrent.info_hash.in_(chunk))
+                    select(Torrent.info_hash, Torrent.metadata_json["tracker_checked_at"].as_string()).where(Torrent.info_hash.in_(chunk))
                 )
             ).all()
         )
-    known = {info_hash: metadata for info_hash, metadata in rows}
+    known: dict[str, dict[str, object] | None] = {info_hash: {"tracker_checked_at": checked} for info_hash, checked in rows}
     active = {value.lower() for value in active_hashes} if active_hashes is not None else set(lowered)
 
     def window(value: str) -> int:
