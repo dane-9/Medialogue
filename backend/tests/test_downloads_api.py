@@ -1488,3 +1488,88 @@ def test_torrents_due_for_a_periodic_refresh_are_spread_across_polls(client: Tes
         assert len(full_passes) == 1
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def test_after_a_restart_live_numbers_come_first_and_routine_work_is_spread(client: TestClient, monkeypatch) -> None:
+    """A restart forgets what had settled; every torrent must not be processed again before anything else."""
+
+    from app.services import qbittorrent as qbit_service
+
+    headers = _login(client)
+    _configure_tmdb(client, headers)
+    root = Path.cwd() / f"qbit-restart-{os.urandom(8).hex()}"
+    root.mkdir(parents=True)
+    root_response = client.post(
+        "/api/v1/storage-roots",
+        headers=headers,
+        json={"name": f"Restart-{os.urandom(5).hex()}", "path": str(root), "media_type": "movies"},
+    )
+    assert root_response.status_code == 201, root_response.text
+    _initialize_root(client, headers, root_response.json()["id"])
+    _create_client(client, headers)
+
+    def seeding(index: int, **changes) -> TorrentObservation:
+        name = f"Restart Movie {index} 2026 2160p WEB-DL-GROUP"
+        return replace(
+            _torrent(f"restart{index}hash", name, save_path=str(root), content_path=str(root / name),
+                     progress=1.0, state="stalledUP"),
+            **changes,
+        )
+
+    processed: list[str] = []
+    upload_speeds: list[int | None] = []
+    original_associate = qbit_service.associate_incoming_torrent
+
+    async def recording(db, torrent, **kwargs):
+        if not processed:
+            async with db_session.async_session_factory() as other:
+                upload_speeds.extend((await other.scalars(select(TorrentClientObservation.upload_speed))).all())
+        processed.append(torrent.info_hash)
+        return await original_associate(db, torrent, **kwargs)
+
+    async def nothing_due(*args, **kwargs):
+        return set()
+
+    monkeypatch.setattr(qbit_service, "associate_incoming_torrent", recording)
+    monkeypatch.setattr(qbit_service, "_archive_files_present", lambda torrent: True)
+    monkeypatch.setattr(qbit_service, "torrent_archive_complete", lambda torrent: True)
+    monkeypatch.setattr(qbit_service, "path_check_pending", lambda torrent: False)
+    monkeypatch.setattr(qbit_service, "_tracker_detail_batch", nothing_due)
+    asyncio.run(_poll_once(qbit_service, FakeQBitBehavior(torrents=[seeding(index) for index in range(4)])))
+    assert len(processed) == 4
+
+    def restart() -> None:
+        qbit_service._SETTLED.clear()
+        qbit_service._ATTEMPTED.clear()
+        processed.clear()
+        upload_speeds.clear()
+
+    # A seeding torrent picking up a peer is no change; a new category is.
+    after = [seeding(0), seeding(1, state="uploading"), seeding(2), seeding(3, category="moved")]
+    behavior = FakeQBitBehavior(torrents=[replace(item, upload_speed=77) for item in after])
+    monkeypatch.setattr(qbit_service, "_ROUTINE_SECONDS_PER_POLL", 0)
+    restart()
+    [result] = asyncio.run(_poll_once(qbit_service, behavior))
+    assert processed == ["restart3hash"]
+    assert sorted(upload_speeds, key=str).count(77) == 3  # saved before the first torrent was processed
+    assert result["relevant"] == 4
+
+    # With time for it, the next poll does the rest, each once.
+    monkeypatch.setattr(qbit_service, "_ROUTINE_SECONDS_PER_POLL", 60)
+    processed.clear()
+    asyncio.run(_poll_once(qbit_service, behavior))
+    assert {f"restart{index}hash" for index in range(3)} <= set(processed)
+    assert len(processed) == len(set(processed))
+
+    # A download that finished while Medialogue was off does not wait.
+    async def unfinished() -> None:
+        async with db_session.async_session_factory() as db:
+            row = await db.scalar(select(TorrentClientObservation).join(Torrent).where(Torrent.info_hash == "restart0hash"))
+            row.progress = 0.5
+            await db.commit()
+
+    asyncio.run(unfinished())
+    monkeypatch.setattr(qbit_service, "_ROUTINE_SECONDS_PER_POLL", 0)
+    restart()
+    asyncio.run(_poll_once(qbit_service, behavior))
+    assert processed == ["restart0hash"]

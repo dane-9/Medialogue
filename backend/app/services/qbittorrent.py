@@ -400,6 +400,12 @@ _FULL_REPROCESS_SECONDS = 600
 #: without a cap they all come due in the same poll every ten minutes: one long
 #: write transaction that blocks every other write. Capped, they spread out.
 _PERIODIC_REPROCESS_PER_POLL = 100
+#: How long one poll may spend on routine full processing: torrents due for
+#: age, and after a restart every torrent. The rest waits for the next poll, so
+#: neither live numbers nor the other clients wait for it.
+_ROUTINE_SECONDS_PER_POLL = 15.0
+#: Torrents fully processed (or asked to be) since Medialogue started.
+_ATTEMPTED: dict[UUID, set[str]] = {}
 
 
 async def reprocess_torrents_at(db: AsyncSession, folder: str) -> None:
@@ -420,6 +426,7 @@ async def reprocess_torrents_at(db: AsyncSession, folder: str) -> None:
     )
     for info_hash, client_id in rows.all():
         _SETTLED.get(client_id, {}).pop(info_hash.lower(), None)
+        _ATTEMPTED.setdefault(client_id, set()).add(info_hash.lower())
 
 
 async def _fetch_observations(adapter, client: ConfiguredDownloadClient) -> list[TorrentObservation]:
@@ -430,6 +437,8 @@ async def _fetch_observations(adapter, client: ConfiguredDownloadClient) -> list
     identity = (client.url, client.username or "", hashlib.sha256((client.password or "").encode()).hexdigest())
     entry = _SYNC_STATES.get(client.id)
     if entry is None or entry[0] != identity:
+        if entry is not None:
+            _ATTEMPTED.pop(client.id, None)
         entry = (identity, TorrentSyncState())
         _SYNC_STATES[client.id] = entry
         _SETTLED.pop(client.id, None)
@@ -468,6 +477,36 @@ def _settled_fingerprint(observed, reported: str | None, resolved: str | None) -
         observed.tracker or None,
         observed.total_size,
         observed.completed_at,
+    )
+
+
+#: qBittorrent moves a seeding torrent between these as peers come and go.
+_SEEDING_STATES = {"uploading", "stalledup", "forcedup"}
+
+
+def _unchanged_since_restart(
+    observed, prior: TorrentClientObservation, torrent: Torrent | None, reported: str | None, resolved: str | None
+) -> bool:
+    """Whether a finished torrent is still as it was saved before Medialogue stopped."""
+
+    def state(value: str | None) -> str:
+        lowered = str(value or "").casefold()
+        return "seeding" if lowered in _SEEDING_STATES else lowered
+
+    return bool(
+        torrent is not None
+        and observed.complete
+        and (torrent.metadata_json or {}).get("completed")
+        and float(prior.progress or 0) >= 1
+        and torrent_archive_complete(torrent)
+        and not path_check_pending(torrent)
+        and state(prior.state) == state(observed.state)
+        and torrent.name == observed.name
+        and torrent.total_size == observed.total_size
+        and prior.reported_save_path == reported
+        and prior.resolved_save_path == resolved
+        and (prior.category or None) == (observed.category or None)
+        and list(prior.tags or []) == list(observed.tags)
     )
 
 
@@ -598,7 +637,26 @@ async def _poll_download_client(
     current_hashes: set[str] = set()
     settled_cache = _SETTLED.setdefault(client.id, {})
     fast_torrent_ids: list[UUID] = []
-    periodic_budget = _PERIODIC_REPROCESS_PER_POLL
+    attempted = _ATTEMPTED.setdefault(client.id, set())
+    # Live numbers of every torrent come first, then the torrents something
+    # happened to, then routine work for as long as this poll has time for it.
+    needs_processing: list[TorrentObservation] = []
+    routine: list[tuple[datetime | None, TorrentObservation]] = []
+
+    def in_order():
+        for item in observations:
+            yield item, False
+        for item in needs_processing:
+            yield item, True
+        # Never processed since the start first, then the longest ago.
+        due = sorted(routine, key=lambda entry: (entry[0] is not None, entry[0] or checked_at))
+        never = sum(1 for settled_at, _item in due if settled_at is None)
+        started = perf_counter()
+        for _settled_at, item in due[: never + _PERIODIC_REPROCESS_PER_POLL]:
+            if perf_counter() - started >= _ROUTINE_SECONDS_PER_POLL:
+                return
+            yield item, True
+
     detail_due = await _tracker_detail_batch(
         db,
         [item.info_hash for item in managed],
@@ -614,7 +672,7 @@ async def _poll_download_client(
     detail_adapter = None
     # The lazily opened detail connection must close even when a later stage raises.
     try:
-        for observed in observations:
+        for observed, process_now in in_order():
             info_hash = observed.info_hash.lower()
             current_hashes.add(info_hash)
             reported_content, resolved_content, mapping_id, in_scope = scopes[info_hash]
@@ -696,24 +754,28 @@ async def _poll_download_client(
                             await reconcile_torrent_disagreements(db, torrent, qbit_present=None)
                 continue
 
-            relevant_count += 1
+            if not process_now:
+                relevant_count += 1
             fingerprint = _settled_fingerprint(observed, reported_content, resolved_content)
             settled = settled_cache.get(info_hash)
             prior = prior_by_hash.get(info_hash)
             unchanged = settled is not None and settled[0] == fingerprint
-            # Age alone sends a torrent down the full path only while this
-            # poll's budget lasts; the rest wait for a later poll.
-            refresh_for_age = (
-                unchanged and (checked_at - settled[1]).total_seconds() >= _FULL_REPROCESS_SECONDS and periodic_budget > 0
+            refresh_for_age = unchanged and (checked_at - settled[1]).total_seconds() >= _FULL_REPROCESS_SECONDS
+            prior_torrent = prior_torrent_by_id.get(prior.torrent_id) if prior is not None else None
+            # A restart forgets what had settled. That alone is no reason to hold
+            # up everything else until each torrent has been processed again.
+            catching_up = (
+                settled is None
+                and info_hash not in attempted
+                and prior is not None
+                and _unchanged_since_restart(observed, prior, prior_torrent, reported_content, resolved_content)
             )
-            if refresh_for_age:
-                periodic_budget -= 1
             if (
-                unchanged
-                and not refresh_for_age
+                not process_now
+                and (unchanged or catching_up)
                 and prior is not None
                 and prior.is_present
-                and _archive_files_present(prior_torrent_by_id.get(prior.torrent_id))
+                and _archive_files_present(prior_torrent)
                 and info_hash not in detail_due
                 and not observed.checking
                 and str(observed.state or "").casefold() not in {"error", "missingfiles", "moving"}
@@ -735,7 +797,13 @@ async def _poll_download_client(
                 track_other_seeders(prior, now=checked_at)
                 prior.last_seen_at = checked_at
                 fast_torrent_ids.append(prior.torrent_id)
+                if catching_up or refresh_for_age:
+                    routine.append((settled[1] if settled is not None else None, observed))
                 continue
+            if not process_now:
+                needs_processing.append(observed)
+                continue
+            attempted.add(info_hash)
             settled_cache.pop(info_hash, None)
             added_before = added
             completed_before = completed

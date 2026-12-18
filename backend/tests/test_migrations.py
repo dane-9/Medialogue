@@ -151,6 +151,7 @@ def test_migration_history_is_the_fresh_baseline_then_linear_revisions() -> None
         "0007_ignored_folders.py", "0008_libraries.py", "0009_custom_filters.py",
         "0010_one_record_per_folder.py", "0011_upgrade_candidate_picked_at.py", "0012_discovery_selected_at.py", "0013_title_blocklist.py",
         "0014_upgrade_snoozes.py", "0015_kodi_devices.py", "0016_more_movie_editions.py",
+        "0017_lookup_indexes.py",
     ]
 
     baseline = migrations[0].read_text(encoding="utf-8")
@@ -229,6 +230,32 @@ def test_0016_gives_existing_movies_the_newly_known_editions(tmp_path) -> None:
     # "c" was set to no edition by hand.
     assert rows == {"a": "Director's Cut", "b": None, "c": None}
     assert '"kept": 1' in snapshot
+
+
+def test_0017_creates_the_same_lookup_indexes_as_the_models(tmp_path) -> None:
+    import sqlite3
+
+    backend_dir = _backend_dir()
+    database_path = tmp_path / "old.db"
+    environment = {**os.environ, "MEDIALOGUE_DATABASE_URL": f"sqlite:///{database_path}"}
+
+    def indexes() -> dict[str, str]:
+        connection = sqlite3.connect(database_path)
+        rows = connection.execute("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL").fetchall()
+        connection.close()
+        return {name: " ".join(sql.replace("IF NOT EXISTS ", "").split()) for name, sql in rows}
+
+    def alembic(*arguments: str) -> None:
+        done = subprocess.run(["alembic", "-c", str(backend_dir / "alembic.ini"), *arguments],
+                              cwd=backend_dir, env=environment, capture_output=True, text=True)
+        assert done.returncode == 0, done.stdout + done.stderr
+
+    alembic("upgrade", "head")  # 0001 creates them from the models
+    from_models = indexes()
+    alembic("downgrade", "0016")
+    assert len(from_models) - len(indexes()) == 8
+    alembic("upgrade", "head")
+    assert indexes() == from_models
 
 
 def test_a_database_created_before_ui_selections_gains_the_table(tmp_path) -> None:

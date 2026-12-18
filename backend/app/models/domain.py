@@ -381,7 +381,10 @@ class Season(Base):
 
 class Episode(Base):
     __tablename__ = "episodes"
-    __table_args__ = (UniqueConstraint("show_id", "season_number", "episode_number", name="uq_episodes_show_season_number"),)
+    __table_args__ = (
+        UniqueConstraint("show_id", "season_number", "episode_number", name="uq_episodes_show_season_number"),
+        Index("ix_episodes_season", "season_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     show_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shows.id", ondelete="CASCADE"), nullable=False)
@@ -406,7 +409,10 @@ class Episode(Base):
 
 class ShowRelease(TimestampMixin, Base):
     __tablename__ = "show_releases"
-    __table_args__ = (Index("ix_show_releases_show_state", "show_id", "release_state"),)
+    __table_args__ = (
+        Index("ix_show_releases_show_state", "show_id", "release_state"),
+        Index("ix_show_releases_season", "season_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     show_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shows.id", ondelete="CASCADE"), nullable=False)
@@ -546,7 +552,11 @@ class RemotePathMapping(TimestampMixin, Base):
 class MediaDirectory(Base):
     __tablename__ = "media_directories"
     #: One record per folder: two workers seeing a new folder at once must not both record it.
-    __table_args__ = (Index("uq_media_directories_resolved_path", "resolved_path", unique=True),)
+    __table_args__ = (
+        Index("uq_media_directories_resolved_path", "resolved_path", unique=True),
+        Index("ix_media_directories_movie_release", "movie_release_id"),
+        Index("ix_media_directories_show_release", "show_release_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     storage_root_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("storage_roots.id", ondelete="SET NULL"))
@@ -593,7 +603,11 @@ class MediaFile(Base):
 
 class EpisodeMediaMap(Base):
     __tablename__ = "episode_media_maps"
-    __table_args__ = (UniqueConstraint("episode_id", "media_file_id", name="uq_episode_media_map"),)
+    __table_args__ = (
+        UniqueConstraint("episode_id", "media_file_id", name="uq_episode_media_map"),
+        Index("ix_episode_media_maps_media_file", "media_file_id"),
+        Index("ix_episode_media_maps_show_release", "show_release_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     episode_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("episodes.id", ondelete="CASCADE"), nullable=False)
@@ -744,7 +758,10 @@ class ReleaseBlocklist(Base):
 
 class MovieReleaseTorrent(Base):
     __tablename__ = "movie_release_torrents"
-    __table_args__ = (UniqueConstraint("movie_release_id", "torrent_id", name="uq_movie_release_torrent"),)
+    __table_args__ = (
+        UniqueConstraint("movie_release_id", "torrent_id", name="uq_movie_release_torrent"),
+        Index("ix_movie_release_torrents_torrent", "torrent_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     movie_release_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("movie_releases.id", ondelete="CASCADE"), nullable=False)
@@ -755,7 +772,10 @@ class MovieReleaseTorrent(Base):
 
 class ShowReleaseTorrent(Base):
     __tablename__ = "show_release_torrents"
-    __table_args__ = (UniqueConstraint("show_release_id", "torrent_id", name="uq_show_release_torrent"),)
+    __table_args__ = (
+        UniqueConstraint("show_release_id", "torrent_id", name="uq_show_release_torrent"),
+        Index("ix_show_release_torrents_torrent", "torrent_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     show_release_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("show_releases.id", ondelete="CASCADE"), nullable=False)
