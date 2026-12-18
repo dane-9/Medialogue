@@ -234,8 +234,8 @@ async def _keep_duplicate_copy(
         raise AppError("DELETE_BLOCKED", " ".join(plan.blocked), status_code=409)
     # The kept copy is the movie's file now, so forgetting the others leaves
     # the movie in place rather than removing it with them.
+    # _carry_out saves this once qBittorrent has let the torrents go.
     keep.release_state = ReleaseState.CURRENT
-    await db.flush()
     await _carry_out(db, plan, library=FORGET, client_factory=qbittorrent_client_factory or QBittorrentClient,
                      reason="Duplicate copy removed")
     await refresh_movie_duplicate_problem(db, movie.id)

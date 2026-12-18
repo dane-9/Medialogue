@@ -46,6 +46,9 @@ from app.services.upgrade_cleanup import run_automatic_cleanups
 from app.services.upgrade_execution import advance_upgrade_handoff, associate_upgrade_torrent
 
 
+pytestmark = pytest.mark.usefixtures("write_lock_free")
+
+
 @pytest.fixture
 def client(tmp_path):
     db_path = str(tmp_path / "medialogue.db")

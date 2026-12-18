@@ -24,7 +24,7 @@ from app.models.domain import (
 from app.parser import parse_release
 from app.services.events import create_event
 from app.services.jobs import checkpoint_job, run_job
-from app.services.plex import get_plex_configuration, recheck_movie_plex
+from app.services.plex import PlexRead, get_plex_configuration, read_plex_library, recheck_movie_plex
 from app.services.quality_profiles import refresh_movie_release_scores
 from app.services.upgrade_candidates import invalidate_idle_upgrade_candidates
 
@@ -387,6 +387,11 @@ async def run_long_bulk_movie_action(
             summary={"action": action, "requested": total, "updated": 0, "details": details},
         )
 
+        # Once for every movie, and before any savepoint: see read_plex_library.
+        plex_read: PlexRead | None = None
+        if action == "recheck_plex":
+            plex_read = await read_plex_library(configuration, plex_client_factory)
+
         for index, movie in enumerate(movies, start=1):
             await db.refresh(job)
             if job.status == JobStatus.CANCELLED:
@@ -398,7 +403,7 @@ async def run_long_bulk_movie_action(
                     elif action == "reevaluate_custom_formats":
                         details["release_count"] = int(details["release_count"]) + await reevaluate_movie_custom_formats(db, movie)
                     elif action == "recheck_plex":
-                        result = await recheck_movie_plex(db, movie, configuration, client_factory=plex_client_factory)
+                        result = await recheck_movie_plex(db, movie, configuration, read=plex_read)
                         for key in ("checked_releases", "matched_releases", "not_found_releases", "multiple_version_releases", "conflict_releases"):
                             details[key] = int(details[key]) + int(result.get(key, 0))
                     else:  # pragma: no cover - API only queues supported actions.

@@ -130,6 +130,7 @@ async def refresh_media_folder(root_id: UUID, folder: str) -> bool:
                 await db.commit()
             except Exception:
                 await db.rollback()
+                await db.refresh(root)  # the rollback expired it, and it is read below
                 logger.exception("Watched folder could not be reconciled", extra={"path": folder})
         await _verify_root(db, root, within=folder)
         await db.commit()

@@ -40,7 +40,7 @@ from app.models.domain import (
     TorrentClientObservation,
 )
 
-pytestmark = pytest.mark.usefixtures("scratch_cwd")
+pytestmark = pytest.mark.usefixtures("scratch_cwd", "write_lock_free")
 
 
 class _NoMatchTMDBClient:

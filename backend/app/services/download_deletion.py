@@ -32,6 +32,7 @@ folders are ignored by scans so it does not come straight back.
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -199,7 +200,7 @@ async def _complete_plan(db: AsyncSession, plan: DeletionPlan, folders: list[str
             plan.blocked.append(f"{folder} is the {root.name} media folder itself.")
         elif root.access_mode != AccessMode.READ_WRITE:
             plan.blocked.append(f"{folder} is in {root.name}, which Medialogue may only read.")
-        elif not folder_writable(root.resolved_root_path):
+        elif not await asyncio.to_thread(folder_writable, root.resolved_root_path):
             plan.blocked.append(f"{root.name} is mounted read-only, so nothing in it can be deleted.")
 
     # Another title's media in the same folder would be deleted with it.
@@ -361,7 +362,10 @@ async def _carry_out(db: AsyncSession, plan: DeletionPlan, *, library: str, clie
     for item in plan.torrents:
         by_client.setdefault(item.client_id, []).append(item)
     for client_id, items in by_client.items():
-        client = await get_configured_download_client(db, client_id)
+        # A caller's pending change is saved with the result, not before: written
+        # now, it would hold the write lock while qBittorrent answers.
+        with db.no_autoflush:
+            client = await get_configured_download_client(db, client_id)
         if client is None or not client.enabled:
             raise AppError("DOWNLOAD_CLIENT_NOT_FOUND", "A qBittorrent client holding these files is unavailable or disabled.", status_code=409)
         adapter = client_factory(client.url, client.username or "", client.password or "")
@@ -393,7 +397,9 @@ async def _carry_out(db: AsyncSession, plan: DeletionPlan, *, library: str, clie
     failures: list[str] = []
     for folder in plan.folders:
         try:
-            _delete_path(folder)
+            # Off the event loop: a large folder on a network drive takes a
+            # while, and the whole app would stop answering until it is gone.
+            await asyncio.to_thread(_delete_path, folder)
         except OSError as exc:
             failures.append(f"{folder}: {exc.strerror or exc}")
 

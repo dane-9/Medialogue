@@ -48,7 +48,7 @@ from app.schemas.problems import (
 from app.services.events import publish_live_event
 from app.services.jobs import create_job, publish_job_status, update_job
 from app.services.library_scan import active_storage_root_scan_job, run_storage_root_scan
-from app.services.plex import get_plex_configuration, recheck_movie_plex, recheck_show_plex
+from app.services.plex import get_plex_configuration, read_plex_library, recheck_movie_plex, recheck_show_plex
 from app.services.problem_resolution import available_actions, resolve_explicit_problem_action, run_confirmed_show_reconciliation
 from app.services.qbittorrent import poll_download_client
 from app.services.runtime_jobs import launch_runtime_job
@@ -206,13 +206,14 @@ async def _recheck_plex_problem(
 
     if movie is None and show is None:
         return False, None
+    read = await read_plex_library(configuration, plex_client_factory)
     try:
         async with db.begin_nested():
             if movie is not None:
-                result = await recheck_movie_plex(db, movie, configuration, client_factory=plex_client_factory)
+                result = await recheck_movie_plex(db, movie, configuration, read=read)
             else:
                 assert show is not None
-                result = await recheck_show_plex(db, show, configuration, client_factory=plex_client_factory)
+                result = await recheck_show_plex(db, show, configuration, read=read)
     except Exception as exc:
         return True, str(exc)
     if str(result.get("state") or "") == "unavailable":

@@ -394,6 +394,9 @@ async def settle_same_file_links(
         complete = float(observation.progress) >= 1
         if not complete and age < SETTLE_AFTER:
             continue
+        # What the torrents before this one changed is saved before qBittorrent
+        # is asked again: pending, it would hold the write lock meanwhile.
+        await db.commit()
         adapter = client_factory(client.url, client.username or "", client.password or "")
         try:
             if complete:

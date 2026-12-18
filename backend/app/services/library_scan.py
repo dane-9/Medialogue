@@ -134,7 +134,7 @@ async def execute_storage_root_scan(
 
     root_path = Path(root.resolved_root_path)
     root.last_health_checked_at = utcnow()
-    if not root_path.is_dir():
+    if not await asyncio.to_thread(root_path.is_dir):
         affected = await mark_root_unavailable(db, root)
         await update_job(
             db,

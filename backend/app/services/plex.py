@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from time import perf_counter
@@ -102,6 +103,53 @@ async def _record_health_change(
         details={"status": configuration.health},
     )
 
+@dataclass
+class PlexRead:
+    """One reading of the Plex library, or why it could not be read."""
+
+    snapshot: PlexLibrarySnapshot | None = None
+    machine_identifier: str | None = None
+    latency_ms: int | None = None
+    error: Exception | None = None
+
+
+async def read_plex_library(
+    configuration: ConfiguredPlex, client_factory: PlexClientFactory = PlexClient
+) -> PlexRead:
+    """Read Plex without touching the database.
+
+    Call it before opening a savepoint and hand the result to the recheck
+    functions. A savepoint reads first, and SQLite refuses its later write at
+    once when anything else was saved while Plex was answering.
+    """
+
+    client = client_factory(configuration.url, configuration.token)
+    try:
+        started = perf_counter()
+        health = await client.health()
+        latency_ms = round((perf_counter() - started) * 1000)
+        return PlexRead(
+            await client.library_snapshot(), str(health.get("machine_identifier") or "") or None, latency_ms
+        )
+    except Exception as exc:
+        return PlexRead(error=exc)
+    finally:
+        await client.close()
+
+
+def _use_plex_read(configuration: ConfiguredPlex, read: PlexRead) -> PlexLibrarySnapshot:
+    if read.error is not None:
+        raise read.error
+    assert read.snapshot is not None
+    configuration.health = "healthy"
+    configuration.last_checked_at = utcnow()
+    configuration.last_success_at = utcnow()
+    configuration.machine_identifier = read.machine_identifier
+    configuration.latency_ms = read.latency_ms
+    configuration.last_error = None
+    return read.snapshot
+
+
 async def recheck_movie_plex(
     db: AsyncSession,
     movie: Movie,
@@ -109,6 +157,7 @@ async def recheck_movie_plex(
     *,
     client_factory: PlexClientFactory = PlexClient,
     snapshot: PlexLibrarySnapshot | None = None,
+    read: PlexRead | None = None,
 ) -> dict[str, int | str]:
     loaded_releases = (
         await db.scalars(
@@ -123,7 +172,6 @@ async def recheck_movie_plex(
         if release.release_state in {ReleaseState.CURRENT, ReleaseState.DUPLICATE}
         and any(directory.exists for directory in release.directories)
     ]
-    client = None if snapshot is not None else client_factory(configuration.url, configuration.token)
     effective_snapshot = snapshot
     checked = matched = conflicts = not_found = 0
     overall = PlexMatchState.PENDING
@@ -131,16 +179,9 @@ async def recheck_movie_plex(
     previous_health = configuration.health
     try:
         if snapshot is None:
-            assert client is not None
-            health_started = perf_counter()
-            health = await client.health()
-            configuration.health = "healthy"
-            configuration.last_checked_at = utcnow()
-            configuration.last_success_at = utcnow()
-            configuration.machine_identifier = str(health.get("machine_identifier") or "") or None
-            configuration.latency_ms = round((perf_counter() - health_started) * 1000)
-            configuration.last_error = None
-            effective_snapshot = await client.library_snapshot()
+            effective_snapshot = _use_plex_read(
+                configuration, read or await read_plex_library(configuration, client_factory)
+            )
         for release in releases:
             checked += 1
             assert effective_snapshot is not None
@@ -209,9 +250,6 @@ async def recheck_movie_plex(
         checked = len(releases)
         for release in releases:
             await _upsert_observation(db, movie, release, PlexMatchState.UNAVAILABLE, None)
-    finally:
-        if client is not None:
-            await client.close()
     await _record_health_change(db, configuration, previous_health)
     return {
         "state": overall.value,
@@ -310,6 +348,7 @@ async def recheck_show_plex(
     *,
     client_factory: PlexClientFactory = PlexClient,
     snapshot: PlexLibrarySnapshot | None = None,
+    read: PlexRead | None = None,
 ) -> dict[str, int | str]:
     """Verify mapped episode files by Plex path without triggering Plex scans."""
 
@@ -328,23 +367,15 @@ async def recheck_show_plex(
     ).all() if root_ids else []
     root_paths = {root.id: root.resolved_root_path for root in roots}
 
-    client = None if snapshot is not None else client_factory(configuration.url, configuration.token)
     effective_snapshot = snapshot
     checked = matched = conflicts = not_found = 0
     conflict_evidence: list[dict[str, object]] = []
     previous_health = configuration.health
     try:
         if snapshot is None:
-            assert client is not None
-            started = perf_counter()
-            health = await client.health()
-            configuration.health = "healthy"
-            configuration.last_checked_at = utcnow()
-            configuration.last_success_at = utcnow()
-            configuration.machine_identifier = str(health.get("machine_identifier") or "") or None
-            configuration.latency_ms = round((perf_counter() - started) * 1000)
-            configuration.last_error = None
-            effective_snapshot = await client.library_snapshot()
+            effective_snapshot = _use_plex_read(
+                configuration, read or await read_plex_library(configuration, client_factory)
+            )
         for episode, mapping, media_file, directory in rows:
             del mapping
             checked += 1
@@ -453,9 +484,6 @@ async def recheck_show_plex(
             else:
                 observation.match_state = PlexMatchState.UNAVAILABLE
                 observation.last_seen_at = utcnow()
-    finally:
-        if client is not None:
-            await client.close()
     await _record_health_change(db, configuration, previous_health)
     overall = (
         "conflict" if conflicts else

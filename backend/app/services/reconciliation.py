@@ -911,11 +911,8 @@ async def retry_on_folder_conflict(db: AsyncSession, attempt, *, refresh: tuple 
     through the TMDB and Plex lookups, and the first write after any other
     worker's commit would then fail as "database is locked". Only a worker
     whose transaction holds nothing but this folder can lose the race: a scan
-    commits each folder and the watcher has a session of its own, so rolling
-    back drops only this folder's attempt. qBittorrent's poll takes the write
-    lock before it reads a torrent, so it always sees a folder saved before it
-    and runs inside its own per-torrent SAVEPOINT; a conflict there is left to
-    that SAVEPOINT and the next poll.
+    commits each folder, and the watcher and qBittorrent's poll give each one a
+    session of its own, so rolling back drops only this folder's attempt.
     """
 
     for retry in (False, True):

@@ -44,7 +44,7 @@ from app.models.domain import (
 from app.services.reconciliation import mark_absent_known_directories
 from app.services.torrent_reconciliation import reconcile_torrent_disagreements
 
-pytestmark = pytest.mark.usefixtures("scratch_cwd")
+pytestmark = pytest.mark.usefixtures("scratch_cwd", "write_lock_free")
 
 
 @pytest.fixture

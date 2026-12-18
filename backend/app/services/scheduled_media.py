@@ -52,6 +52,24 @@ async def _verify_root(db: AsyncSession, root: StorageRoot, *, within: str | Non
         affected = await mark_root_unavailable(db, root)
         return {"root": root.name, "unavailable": 1, "checked": 0, "missing": 0, "restored": 0, "affected": affected}
 
+    # Every disk check comes before the first write: a write takes SQLite's only
+    # write lock, and on a network drive these checks can take minutes.
+    known = (
+        await db.execute(
+            select(MediaDirectory.resolved_path, MediaFile.relative_path)
+            .outerjoin(MediaFile, MediaFile.media_directory_id == MediaDirectory.id)
+            .where(MediaDirectory.storage_root_id == root.id, *directories_within(within))
+        )
+    ).all()
+    checked_directories = {directory for directory, _file in known}
+    directory_paths = await asyncio.to_thread(_existing_paths, [(path, True) for path in checked_directories])
+    checked_files = {
+        str(Path(directory) / relative)
+        for directory, relative in known
+        if relative is not None and directory in directory_paths
+    }
+    existing_files = await asyncio.to_thread(_existing_paths, [(path, False) for path in checked_files])
+
     await mark_root_available(db, root)
     directories = (
         await db.scalars(
@@ -61,25 +79,18 @@ async def _verify_root(db: AsyncSession, root: StorageRoot, *, within: str | Non
                 selectinload(MediaDirectory.movie_release),
             )
             .where(MediaDirectory.storage_root_id == root.id, *directories_within(within))
+            .execution_options(populate_existing=True)
         )
     ).unique().all()
-    directory_paths = await asyncio.to_thread(
-        _existing_paths,
-        [(item.resolved_path, True) for item in directories],
-    )
+    # A folder added while the disk was being read was not checked, so it must
+    # not count as missing.
+    directory_paths |= {item.resolved_path for item in directories} - checked_directories
     directory_result = (
         await mark_absent_show_directories(db, root, directory_paths, within=within)
         if root.media_type == MediaType.SHOWS
         else await mark_absent_known_directories(db, root, directory_paths, within=within)
     )
 
-    file_candidates = [
-        (str(Path(directory.resolved_path) / media_file.relative_path), False)
-        for directory in directories
-        if directory.resolved_path in directory_paths
-        for media_file in directory.files
-    ]
-    existing_files = await asyncio.to_thread(_existing_paths, file_candidates)
     now = utcnow()
     threshold = max(1, root.missing_grace_checks or 2)
     checked = missing = restored = 0
@@ -92,6 +103,8 @@ async def _verify_root(db: AsyncSession, root: StorageRoot, *, within: str | Non
             if not directory_present:
                 if not directory.exists:
                     media_file.exists = False
+                continue
+            if path not in checked_files:
                 continue
             checked += 1
             media_file.last_exists_check_at = now

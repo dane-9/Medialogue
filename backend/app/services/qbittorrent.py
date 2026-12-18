@@ -13,15 +13,17 @@ import hashlib
 import os
 import logging
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from time import monotonic, perf_counter
 from typing import Callable
 from uuid import UUID
 
-from sqlalchemy import func, inspect, or_, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db import session as db_session
 from app.integrations.qbittorrent import (
     QBittorrentAuthError,
     QBittorrentClient,
@@ -48,7 +50,7 @@ from app.services.qbittorrent_paths import (
     _inside_local_root,
     resolve_remote_path,
 )
-from app.services.torrent_archive import ensure_torrent_archived, refresh_torrent_manifest, torrent_archive_complete, read_manifest
+from app.services.torrent_archive import ensure_torrent_archived, fetch_archive_payload, refresh_torrent_manifest, torrent_archive_complete, read_manifest
 from app.services.torrent_tracking import (
     deactivate_client_tracker_health,
     persist_tracker_health,
@@ -608,7 +610,7 @@ async def _poll_download_client(
     )
     relevant_count = added = completed = ignored = removed = processing_errors = 0
     completed_upgrade_torrent_ids: set[UUID] = set()
-    failed_downloads: list[tuple[TorrentClientObservation, Torrent, str]] = []
+    failed_downloads: list[tuple[UUID, str]] = []
     detail_adapter = None
     # The lazily opened detail connection must close even when a later stage raises.
     try:
@@ -623,7 +625,7 @@ async def _poll_download_client(
                 # scope is re-evaluated after qBittorrent finishes checking.
                 relevant_count += 1
                 prior = prior_by_hash[info_hash]
-                await db.commit()  # see _PER_TORRENT_TRANSACTIONS
+                await db.commit()  # so the SAVEPOINT below is a short transaction of its own
                 torrent = await db.get(Torrent, prior.torrent_id)
                 if torrent is not None:
                     async with db.begin_nested():
@@ -676,7 +678,7 @@ async def _poll_download_client(
                 ignored += 1
                 if previously_known:
                     prior = prior_by_hash[info_hash]
-                    await db.commit()  # see _PER_TORRENT_TRANSACTIONS
+                    await db.commit()  # so the SAVEPOINT below is a short transaction of its own
                     torrent = await db.get(Torrent, prior.torrent_id)
                     if torrent is not None:
                         async with db.begin_nested():
@@ -736,7 +738,6 @@ async def _poll_download_client(
                 continue
             settled_cache.pop(info_hash, None)
             added_before = added
-            queued_handoff: UUID | None = None
             completed_before = completed
             # Asked of qBittorrent before this torrent's transaction takes the
             # write lock: every other save would wait for the answer.
@@ -756,21 +757,22 @@ async def _poll_download_client(
                     recovery_snapshot = await detail_adapter.get_torrent_recovery_snapshot(info_hash)
                 except Exception as exc:
                     detail_error = exc
-            # _PER_TORRENT_TRANSACTIONS: save the fast-path updates queued so far
-            # before this torrent's SAVEPOINT. SQLite's driver only begins a
-            # transaction for a write, so the SAVEPOINT then starts (and its
-            # release commits) its own short transaction. Flushing them inside
-            # it instead opened one outer transaction that every later SAVEPOINT
-            # nested in, holding the only write lock until the poll ended: on
-            # a large client every other save waited past its 30s and failed.
+            archive_payload = None
+            if not observed.checking and (known_torrent is None or not torrent_archive_complete(known_torrent)):
+                archive_payload = await fetch_archive_payload(
+                    info_hash, client, client_factory=client_factory, recovery_snapshot=recovery_snapshot
+                )
+            # Save the fast-path updates queued so far: pending, they would hold
+            # SQLite's only write lock while this torrent waits for it.
             await db.commit()
             try:
-                # Isolate each torrent in a SAVEPOINT. A malformed/unexpected
-                # torrent must not poison the entire qBittorrent client poll or
-                # prevent later torrents from being observed.
-                async with db.begin_nested():
-                    await _claim_write_lock(db)
-                    torrent = await db.scalar(select(Torrent).where(Torrent.info_hash == info_hash))
+                # Each torrent has its own session. A malformed or unexpected one
+                # must not poison the entire qBittorrent client poll or prevent
+                # later torrents from being observed, and nothing read earlier in
+                # the poll can be written back over what is stored now.
+                async with db_session.async_session_factory() as own:
+                    await _claim_write_lock(own)
+                    torrent = await own.scalar(select(Torrent).where(Torrent.info_hash == info_hash))
                     timestamp_completed = _timestamp(observed.completed_at)
                     was_complete = False
                     if torrent is None:
@@ -791,11 +793,11 @@ async def _poll_download_client(
                                 **_portable_metadata(observed),
                             },
                         )
-                        db.add(torrent)
-                        await db.flush()
+                        own.add(torrent)
+                        await own.flush()
                         added += 1
                         await create_event(
-                            db,
+                            own,
                             "torrent.detected",
                             entity_type="torrent",
                             entity_id=torrent.id,
@@ -805,7 +807,7 @@ async def _poll_download_client(
                         if observed.complete:
                             completed += 1
                             await create_event(
-                                db,
+                                own,
                                 "download.completed",
                                 entity_type="torrent",
                                 entity_id=torrent.id,
@@ -839,7 +841,7 @@ async def _poll_download_client(
                         if observed.complete and not was_complete:
                             completed += 1
                             await create_event(
-                                db,
+                                own,
                                 "download.completed",
                                 entity_type="torrent",
                                 entity_id=torrent.id,
@@ -848,7 +850,7 @@ async def _poll_download_client(
                             )
 
                     tracker_title = await _selected_tracker_title(
-                        db,
+                        own,
                         info_hash=info_hash,
                         torrent_name=observed.name,
                     )
@@ -858,7 +860,7 @@ async def _poll_download_client(
                             "tracker_title": tracker_title,
                         }
 
-                    row = await db.scalar(
+                    row = await own.scalar(
                         select(TorrentClientObservation).where(
                             TorrentClientObservation.torrent_id == torrent.id,
                             TorrentClientObservation.download_client_id == client.id,
@@ -873,7 +875,7 @@ async def _poll_download_client(
                             download_client_id=client.id,
                             first_seen_at=utcnow(),
                         )
-                        db.add(row)
+                        own.add(row)
                     row.reported_save_path = reported_content
                     row.resolved_save_path = resolved_content
                     row.state = observed.state
@@ -904,7 +906,7 @@ async def _poll_download_client(
                     from app.services.blocklist import clear_recovered_failure_marker, terminal_incomplete_failure
                     clear_recovered_failure_marker(torrent, row)
                     if terminal_incomplete_failure(row, torrent):
-                        failed_downloads.append((row, torrent, info_hash))
+                        failed_downloads.append((torrent.id, info_hash))
                     current_progress = float(observed.progress)
                     if (
                         previous_progress is None
@@ -935,7 +937,7 @@ async def _poll_download_client(
                         )
                     if previous_present is False:
                         await create_event(
-                            db,
+                            own,
                             "torrent.reappeared",
                             entity_type="torrent",
                             entity_id=torrent.id,
@@ -944,6 +946,7 @@ async def _poll_download_client(
                         )
 
                     if observed.checking:
+                        await own.commit()
                         continue
 
                     tracker_snapshots: tuple[TorrentTrackerSnapshot, ...] = ()
@@ -971,7 +974,7 @@ async def _poll_download_client(
                             }
                         if tracker_details_collected:
                             await persist_tracker_health(
-                                db,
+                                own,
                                 torrent,
                                 client.id,
                                 tracker_snapshots,
@@ -983,7 +986,7 @@ async def _poll_download_client(
                     # directory, filename, and TMDB/manual identity verification. Plex
                     # remains read-only presence/path evidence and never overrides identity.
                     association = await associate_incoming_torrent(
-                        db,
+                        own,
                         torrent,
                         resolved_path=resolved_content,
                         scope=MediaType(client.scope.value),
@@ -991,61 +994,58 @@ async def _poll_download_client(
                         download_client_id=client.id,
                     )
                     upgrade_execution = bool(association and association.get("upgrade_execution_id"))
+
+                    # Saved before a finished torrent is identified with TMDB and
+                    # Plex: until they answer, nothing may hold the write lock.
+                    await own.commit()
+                    added_before, completed_before = added, completed
                     if observed.complete and (client.completed_download_handling or upgrade_execution):
                         await finalize_completed_torrent(
-                            db,
+                            own,
                             torrent,
                             resolved_path=resolved_content,
                             scope=MediaType(client.scope.value),
                             download_client_id=client.id,
                         )
-
+                        await own.commit()
+                    await _claim_write_lock(own)
                     if not torrent_archive_complete(torrent):
                         await ensure_torrent_archived(
-                            db,
+                            own,
                             torrent,
                             client,
                             client_factory=client_factory,
                             recovery_snapshot=recovery_snapshot,
+                            payload=archive_payload,
                         )
                     else:
-                        await refresh_torrent_manifest(db, torrent, recovery_snapshot=recovery_snapshot, download_client_id=client.id)
+                        await refresh_torrent_manifest(own, torrent, recovery_snapshot=recovery_snapshot, download_client_id=client.id)
+                    await reconcile_torrent_disagreements(own, torrent, qbit_present=True)
+                    await own.commit()
 
-                    if observed.complete and upgrade_execution:
-                        # Remove the old qBittorrent torrent only after the entire
-                        # poll snapshot has been processed. Otherwise an old torrent
-                        # that appeared later in this same qBittorrent snapshot could
-                        # be marked present again after the replacement removed it.
-                        completed_upgrade_torrent_ids.add(torrent.id)
-                        queued_handoff = torrent.id
-
-                    await reconcile_torrent_disagreements(db, torrent, qbit_present=True)
-                    if (
-                        torrent_archive_complete(torrent)
-                        and not path_check_pending(torrent)
-                        and str(client.id) in (read_manifest(torrent).get("client_recovery") or {})
-                        and str(observed.state or "").casefold() not in {"error", "missingfiles", "moving"}
-                    ):
-                        settled_cache[info_hash] = (fingerprint, checked_at)
+                if observed.complete and upgrade_execution:
+                    # Remove the old qBittorrent torrent only after the entire
+                    # poll snapshot has been processed. Otherwise an old torrent
+                    # that appeared later in this same qBittorrent snapshot could
+                    # be marked present again after the replacement removed it.
+                    completed_upgrade_torrent_ids.add(torrent.id)
+                if (
+                    torrent_archive_complete(torrent)
+                    and not path_check_pending(torrent)
+                    and str(client.id) in (read_manifest(torrent).get("client_recovery") or {})
+                    and str(observed.state or "").casefold() not in {"error", "missingfiles", "moving"}
+                ):
+                    settled_cache[info_hash] = (fingerprint, checked_at)
             except Exception:
                 settled_cache.pop(info_hash, None)
-                # Python-side counters are not part of the database SAVEPOINT.
+                # Python-side counters are not part of the database transaction.
                 # Restore them when the torrent's database work was rolled back.
                 added = added_before
                 completed = completed_before
-                # This torrent's SAVEPOINT rolled back, so its queued failure
+                # This torrent's transaction rolled back, so its queued failure
                 # handling would act on state that no longer exists.
-                failed_downloads[:] = [item for item in failed_downloads if item[2] != info_hash]
-                # Same for the upgrade handoff: it would act on rolled-back state.
-                if queued_handoff is not None:
-                    completed_upgrade_torrent_ids.discard(queued_handoff)
+                failed_downloads[:] = [item for item in failed_downloads if item[1] != info_hash]
                 processing_errors += 1
-                # With SQLite's driver, rolling back to a SAVEPOINT leaves the
-                # transaction it began open, holding the database's one write
-                # lock until the poll ends; on a large client every other save
-                # (choosing a New Media match, the scheduler) then timed out.
-                # The torrents before this one are complete: commit them now.
-                await db.commit()
                 logger.exception(
                     "qBittorrent torrent processing failed; continuing with remaining torrents",
                     extra={
@@ -1056,79 +1056,6 @@ async def _poll_download_client(
                     },
                 )
                 continue
-
-        if processing_errors:
-            # A rolled-back SAVEPOINT expires what it touched, this client's
-            # observation of that torrent included. Reload those rows here:
-            # reading an expired attribute below would need a lazy load, which
-            # async SQLAlchemy cannot do, and would fail the whole poll.
-            for row in prior_rows:
-                if inspect(row).expired_attributes:
-                    await db.refresh(row)
-
-        if failed_downloads:
-            from app.services.blocklist import handle_failed_download
-
-            failure_adapter = client_factory(client.url, client.username or "", client.password or "")
-            try:
-                for failed_observation, failed_torrent, _failed_hash in failed_downloads:
-                    try:
-                        async with db.begin_nested():
-                            await handle_failed_download(
-                                db,
-                                torrent=failed_torrent,
-                                observation=failed_observation,
-                                client_name=client.name,
-                                adapter=failure_adapter,
-                            )
-                            if not failed_observation.is_present:
-                                await deactivate_client_tracker_health(db, failed_torrent.id, client.id)
-                                await cancel_incoming_torrent(db, failed_torrent)
-                                await reconcile_torrent_disagreements(db, failed_torrent, qbit_present=False)
-                    except Exception:
-                        processing_errors += 1
-                        logger.exception(
-                            "Failed-download handling failed",
-                            extra={"torrent_id": str(failed_torrent.id), "client_id": str(client.id)},
-                        )
-            finally:
-                await failure_adapter.close()
-
-        try:
-            from app.services.same_file_links import settle_same_file_links
-
-            async with db.begin_nested():
-                await settle_same_file_links(db, client, client_factory=client_factory)
-        except Exception:
-            processing_errors += 1
-            logger.exception(
-                "Same-file link check failed after qBittorrent snapshot processing",
-                extra={"entity_type": "download_client", "entity_id": str(client.id)},
-            )
-
-        if completed_upgrade_torrent_ids:
-            from app.services.upgrade_execution import advance_upgrade_handoff
-
-            for torrent_id in completed_upgrade_torrent_ids:
-                try:
-                    async with db.begin_nested():
-                        upgrade_torrent = await db.get(Torrent, torrent_id)
-                        if upgrade_torrent is not None:
-                            await advance_upgrade_handoff(
-                                db,
-                                upgrade_torrent,
-                                qbittorrent_client_factory=client_factory,
-                            )
-                except Exception:
-                    processing_errors += 1
-                    logger.exception(
-                        "Upgrade replacement handoff failed after qBittorrent snapshot processing",
-                        extra={
-                            "entity_type": "download_client",
-                            "entity_id": str(client.id),
-                            "torrent_id": str(torrent_id),
-                        },
-                    )
 
         if fast_torrent_ids:
             # One statement for every torrent that took the fast path.
@@ -1161,6 +1088,78 @@ async def _poll_download_client(
                         await deactivate_client_tracker_health(db, torrent.id, client.id)
                         await cancel_incoming_torrent(db, torrent)
                         await reconcile_torrent_disagreements(db, torrent, qbit_present=False)
+
+        # The steps below ask qBittorrent to act on what this poll found. Each
+        # has its own session and writes only after qBittorrent has answered.
+        # Inside a SAVEPOINT, which reads first, SQLite would refuse that write
+        # at once if anything else was saved in the meantime, and forget what
+        # had just been done in qBittorrent.
+        await db.commit()
+
+        async def settle(work: Callable[[AsyncSession], Awaitable[object]], message: str, **extra: str) -> None:
+            nonlocal processing_errors
+            try:
+                async with db_session.async_session_factory() as own:
+                    await work(own)
+                    await own.commit()
+            except Exception:
+                processing_errors += 1
+                logger.exception(message, extra={"entity_type": "download_client", "entity_id": str(client.id), **extra})
+
+        if failed_downloads:
+            from app.services.blocklist import handle_failed_download
+
+            failure_adapter = client_factory(client.url, client.username or "", client.password or "")
+
+            async def handle_failure(own: AsyncSession, torrent_id: UUID) -> None:
+                torrent = await own.get(Torrent, torrent_id)
+                observation = await own.scalar(
+                    select(TorrentClientObservation).where(
+                        TorrentClientObservation.torrent_id == torrent_id,
+                        TorrentClientObservation.download_client_id == client.id,
+                    )
+                )
+                if torrent is None or observation is None:
+                    return
+                await handle_failed_download(
+                    own, torrent=torrent, observation=observation, client_name=client.name, adapter=failure_adapter
+                )
+                if not observation.is_present:
+                    await deactivate_client_tracker_health(own, torrent.id, client.id)
+                    await cancel_incoming_torrent(own, torrent)
+                    await reconcile_torrent_disagreements(own, torrent, qbit_present=False)
+
+            try:
+                for torrent_id, _failed_hash in failed_downloads:
+                    await settle(
+                        partial(handle_failure, torrent_id=torrent_id),
+                        "Failed-download handling failed",
+                        torrent_id=str(torrent_id),
+                    )
+            finally:
+                await failure_adapter.close()
+
+        from app.services.same_file_links import settle_same_file_links
+
+        await settle(
+            partial(settle_same_file_links, client=client, client_factory=client_factory),
+            "Same-file link check failed after qBittorrent snapshot processing",
+        )
+
+        if completed_upgrade_torrent_ids:
+            from app.services.upgrade_execution import advance_upgrade_handoff
+
+            async def hand_off(own: AsyncSession, torrent_id: UUID) -> None:
+                torrent = await own.get(Torrent, torrent_id)
+                if torrent is not None:
+                    await advance_upgrade_handoff(own, torrent, qbittorrent_client_factory=client_factory)
+
+            for torrent_id in completed_upgrade_torrent_ids:
+                await settle(
+                    partial(hand_off, torrent_id=torrent_id),
+                    "Upgrade replacement handoff failed after qBittorrent snapshot processing",
+                    torrent_id=str(torrent_id),
+                )
     finally:
         if detail_adapter is not None:
             await detail_adapter.close()
@@ -1199,13 +1198,16 @@ async def poll_download_client(
 
             if refresh_due(structure_changed=bool(result.get("added") or result.get("removed"))):
                 try:
-                    await refresh_payload_groups(db)
-                    await db.commit()
+                    # A session of its own: the poll's still holds torrents as
+                    # they were before the poll changed them.
+                    async with db_session.async_session_factory() as own:
+                        await refresh_payload_groups(own)
+                        await own.commit()
                 except Exception:
-                    await db.rollback()
                     logger.exception("Payload group refresh failed", extra={"client_id": str(client.id)})
             from app.services.upgrade_cleanup import run_automatic_cleanups
-            await run_automatic_cleanups(db)
+            async with db_session.async_session_factory() as own:
+                await run_automatic_cleanups(own)
             return result
 
 
@@ -1219,8 +1221,12 @@ async def poll_due_download_clients(
     now = utcnow()
     clients = [client for client in await list_configured_download_clients(db) if client.enabled]
     results: list[dict[str, object]] = []
-    for client in clients:
-        client_id = client.id
+    for client_id in [client.id for client in clients]:
+        # Read again each time: a client that failed rolled back, which expired
+        # the others' loaded state.
+        client = await get_configured_download_client(db, client_id)
+        if client is None or not client.enabled:
+            continue
         last = client.last_polled_at
         interval = max(5, client.poll_interval_seconds or 30)
         # SQLite does not preserve tzinfo, so a stored timestamp comes back naive

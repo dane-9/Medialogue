@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -318,9 +319,9 @@ async def finalize_completed_torrent(
         # not missing.  Never manufacture a filesystem-access Problem for it.
         await clear_missing_path(db, torrent)
         return "ignored"
-    if not Path(root.resolved_root_path).is_dir():
+    if not await asyncio.to_thread(Path(root.resolved_root_path).is_dir):
         return "deferred"
-    if not path.exists():
+    if not await asyncio.to_thread(path.exists):
         await report_missing_path(
             db,
             torrent,
@@ -332,7 +333,9 @@ async def finalize_completed_torrent(
     if path.is_file():
         path = path.parent
     try:
-        observation = FilesystemObserver().inspect_directory(path, Path(root.resolved_root_path))
+        observation = await asyncio.to_thread(
+            FilesystemObserver().inspect_directory, path, Path(root.resolved_root_path)
+        )
     except (FileNotFoundError, NotADirectoryError, PermissionError, OSError) as exc:
         await report_missing_path(
             db,
@@ -343,6 +346,10 @@ async def finalize_completed_torrent(
         )
         return "problem"
     await clear_missing_path(db, torrent)
+    if not db.in_nested_transaction():
+        # TMDB and Plex may be asked next: nothing may stay pending, or the
+        # write lock is held until they answer.
+        await db.commit()
     parsed = parse_release(observation.name)
     files = [parse_release(Path(name).stem) for name in observation.media_files]
     confidence = _confidence(parsed, files, has_disc_structure=observation.has_dvd_structure or observation.has_bluray_structure)
@@ -408,9 +415,9 @@ async def _finalize_completed_show_torrent(
     if root is None:
         await clear_missing_path(db, torrent)
         return "ignored"
-    if not Path(root.resolved_root_path).is_dir():
+    if not await asyncio.to_thread(Path(root.resolved_root_path).is_dir):
         return "deferred"
-    if not path.exists():
+    if not await asyncio.to_thread(path.exists):
         await report_missing_path(
             db,
             torrent,
@@ -437,11 +444,11 @@ async def _finalize_completed_show_torrent(
         return "problem"
 
     container = root_path / relative.parts[0]
-    if not container.is_dir():
+    if not await asyncio.to_thread(container.is_dir):
         await clear_missing_path(db, torrent)
         return "ignored"
     try:
-        observation = FilesystemObserver().inspect_directory(container, root_path)
+        observation = await asyncio.to_thread(FilesystemObserver().inspect_directory, container, root_path)
     except (FileNotFoundError, NotADirectoryError, PermissionError, OSError) as exc:
         await report_missing_path(
             db,
@@ -452,6 +459,10 @@ async def _finalize_completed_show_torrent(
         )
         return "problem"
     await clear_missing_path(db, torrent)
+    if not db.in_nested_transaction():
+        # TMDB and Plex may be asked next: nothing may stay pending, or the
+        # write lock is held until they answer.
+        await db.commit()
 
     assoc = await db.scalar(
         select(ShowReleaseTorrent)

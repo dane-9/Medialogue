@@ -484,6 +484,63 @@ async def write_recovery_manifest(
     return manifest_path
 
 
+@dataclass
+class ArchivePayload:
+    """What qBittorrent gave for an archive, read before anything is written."""
+
+    torrent_bytes: bytes | None = None
+    #: Already archived with these bytes, so there is nothing to write.
+    on_disk: bool = False
+    recovery_snapshot: dict[str, Any] | None = None
+    error: str | None = None
+    snapshot_error: str | None = None
+
+
+async def fetch_archive_payload(
+    info_hash: str,
+    download_client,
+    *,
+    client_factory: QBittorrentClientFactory,
+    recovery_snapshot: dict[str, Any] | None = None,
+) -> ArchivePayload:
+    """Read a torrent's bytes and recovery details, from the archive when it has them.
+
+    Never raises, and touches no database row: call it before taking SQLite's
+    write lock, which every other save would otherwise wait for.
+    """
+
+    payload = ArchivePayload(recovery_snapshot=recovery_snapshot)
+    adapter: QBittorrentClient | None = None
+    try:
+        try:
+            archive_path, manifest_path = archive_paths(info_hash)
+            if archive_path.is_file() and archive_path.stat().st_size > 0:
+                candidate = archive_path.read_bytes()
+                expected = (_load_existing_manifest(manifest_path).get("archive") or {}).get("torrent_sha256")
+                if _valid_torrent_payload(candidate) and expected == hashlib.sha256(candidate).hexdigest():
+                    payload.torrent_bytes = candidate
+                    payload.on_disk = True
+            if payload.torrent_bytes is None:
+                adapter = client_factory(download_client.url, download_client.username or "", download_client.password or "")
+                exported = await adapter.export_torrent(info_hash)
+                if not _valid_torrent_payload(exported):
+                    raise RuntimeError("qBittorrent returned an empty or invalid torrent export.")
+                payload.torrent_bytes = exported
+        except Exception as exc:
+            payload.error = str(exc)
+        if payload.recovery_snapshot is None:
+            try:
+                if adapter is None:
+                    adapter = client_factory(download_client.url, download_client.username or "", download_client.password or "")
+                payload.recovery_snapshot = await adapter.get_torrent_recovery_snapshot(info_hash)
+            except Exception as exc:
+                payload.snapshot_error = f"recovery snapshot: {exc}"
+    finally:
+        if adapter is not None:
+            await adapter.close()
+    return payload
+
+
 async def ensure_torrent_archived(
     db: AsyncSession,
     torrent: Torrent,
@@ -492,6 +549,7 @@ async def ensure_torrent_archived(
     client_factory: QBittorrentClientFactory = QBittorrentClient,
     recovery_snapshot: dict[str, Any] | None = None,
     download_client_id: UUID | None = None,
+    payload: ArchivePayload | None = None,
 ) -> bool:
     """Archive .torrent bytes and refresh its recovery manifest.
 
@@ -505,39 +563,23 @@ async def ensure_torrent_archived(
     archive_path, manifest_path = archive_paths(torrent.info_hash)
     previous_state = torrent.archive_state
     previous_error = str((torrent.metadata_json or {}).get("archive_error") or "")
-    torrent_bytes: bytes | None = None
     torrent_sha256: str | None = None
-    error: str | None = None
-
-    adapter: QBittorrentClient | None = None
-    try:
-        if archive_path.is_file() and archive_path.stat().st_size > 0:
-            candidate = archive_path.read_bytes()
-            prior_manifest = _load_existing_manifest(manifest_path)
-            expected = (prior_manifest.get("archive") or {}).get("torrent_sha256")
-            if _valid_torrent_payload(candidate) and expected == hashlib.sha256(candidate).hexdigest():
-                torrent_bytes = candidate
-        if torrent_bytes is None:
-            adapter = client_factory(download_client.url, download_client.username or "", download_client.password or "")
-            torrent_bytes = await adapter.export_torrent(torrent.info_hash)
-            if not _valid_torrent_payload(torrent_bytes):
-                raise RuntimeError("qBittorrent returned an empty or invalid torrent export.")
-            _atomic_write(archive_path, torrent_bytes)
-        torrent_sha256 = hashlib.sha256(torrent_bytes).hexdigest()
-        torrent.archive_path = str(archive_path)
-    except Exception as exc:
-        error = str(exc)
-
-    if recovery_snapshot is None:
+    if payload is None:
+        payload = await fetch_archive_payload(
+            torrent.info_hash, download_client, client_factory=client_factory, recovery_snapshot=recovery_snapshot
+        )
+    recovery_snapshot = payload.recovery_snapshot
+    error = payload.error
+    if payload.torrent_bytes is not None:
         try:
-            if adapter is None:
-                adapter = client_factory(download_client.url, download_client.username or "", download_client.password or "")
-            recovery_snapshot = await adapter.get_torrent_recovery_snapshot(torrent.info_hash)
+            if not payload.on_disk:
+                _atomic_write(archive_path, payload.torrent_bytes)
+            torrent_sha256 = hashlib.sha256(payload.torrent_bytes).hexdigest()
+            torrent.archive_path = str(archive_path)
         except Exception as exc:
-            snapshot_error = f"recovery snapshot: {exc}"
-            error = f"{error}; {snapshot_error}" if error else snapshot_error
-    if adapter is not None:
-        await adapter.close()
+            error = str(exc)
+    if payload.snapshot_error:
+        error = f"{error}; {payload.snapshot_error}" if error else payload.snapshot_error
 
     try:
         await write_recovery_manifest(

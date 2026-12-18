@@ -52,7 +52,7 @@ from app.services.quality_profiles import evaluate_current_release_score, prefer
 from app.services.reconciliation import open_problem, resolve_problem
 from app.services.title_blocklist import blocked_title, ensure_title_allowed
 from app.services.episode_ordering import auto_select_episode_ordering
-from app.services.tmdb import TMDBUnavailable, fetch_show_metadata, resolve_show_identity_detailed, sync_show_metadata
+from app.services.tmdb import ShowMetadata, TMDBUnavailable, fetch_show_metadata, resolve_show_identity_detailed, sync_show_metadata
 
 
 logger = logging.getLogger(__name__)
@@ -115,6 +115,7 @@ async def add_show_from_tmdb(
     monitored: bool = True,
     client_factory=None,
     library_id: UUID | None = None,
+    metadata: ShowMetadata | None = None,
 ) -> Show:
     existing = await db.scalar(select(Show).where(Show.tmdb_id == tmdb_id))
     if existing is not None:
@@ -124,7 +125,8 @@ async def add_show_from_tmdb(
     # write: a flush takes SQLite's only write lock, and holding it through
     # those requests stopped every other save in the app. If TMDB cannot return
     # details, abort rather than inventing a title for a logical Show.
-    metadata = await fetch_show_metadata(db, tmdb_id, client_factory=client_factory)
+    if metadata is None:
+        metadata = await fetch_show_metadata(db, tmdb_id, client_factory=client_factory)
     if metadata is None:
         raise RuntimeError("TMDB did not return show metadata")
     # Another worker may have added it during those requests.

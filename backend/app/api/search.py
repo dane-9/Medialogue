@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, inspect, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import downloads as downloads_api
@@ -31,6 +31,7 @@ from app.models.domain import (
     Season,
     Show,
     StorageRoot,
+    UpgradeCandidate,
 )
 from app.parser import parse_release
 from app.schemas.jobs import JobAcceptedResponse
@@ -58,7 +59,7 @@ from app.services.search import SearchTarget, cleanup_expired_search_results, ru
 from app.services.shows import add_show_from_tmdb
 from app.services.libraries import root_library_id, title_storage_root
 from app.services.qbittorrent import request_poll
-from app.services.tmdb import get_show_details, get_tmdb_configuration
+from app.services.tmdb import ShowMetadata, fetch_show_metadata, get_show_details, get_tmdb_configuration
 from app.services.tracker_hosts import remember_tracker_hosts
 
 router = APIRouter(tags=["interactive search"])
@@ -467,7 +468,6 @@ async def download_search_result(
     target_show: Show | None = None
     target_season: Season | None = None
     target_season_number: int | None = None
-    staged_new_show = False
     if unattached_movie:
         tmdb_id = int(target.get("tmdb_id") or 0)
         if not tmdb_id or not target.get("title"):
@@ -581,52 +581,28 @@ async def download_search_result(
         )
         show_save_path = join_qbit_path(category_destination or "", show_folder_name)
 
-    # For a brand-new Show, fully stage the logical Show/Season/Episode metadata
-    # in the current DB transaction before touching qBittorrent. It remains
-    # invisible to other transactions until the torrent submission succeeds;
-    # a failed submission rolls the staged Show back completely.
+    # A brand-new Show is read from TMDB now and created only once qBittorrent
+    # has the torrent, as a Movie is. Created first, it would hold SQLite's only
+    # write lock while the indexer and qBittorrent answer.
+    show_metadata: ShowMetadata | None = None
     if unattached_show_season:
         if target_show is None:
             try:
-                target_show = await add_show_from_tmdb(
-                    db,
-                    int(target["tmdb_id"]),
-                    monitored=True,
-                    client_factory=tmdb_factory,
-                    library_id=new_title_library_id,
-                )
+                show_metadata = await fetch_show_metadata(db, int(target["tmdb_id"]), client_factory=tmdb_factory)
+                if show_metadata is None:
+                    raise RuntimeError("TMDB did not return show metadata")
             except Exception as exc:
                 await qbittorrent_client.close()
                 await db.rollback()
                 raise AppError("TMDB_UNAVAILABLE", f"Could not prepare Show metadata: {exc}", status_code=503) from exc
-            staged_new_show = True
-
-        target_season = await db.scalar(
-            select(Season).where(
-                Season.show_id == target_show.id,
-                Season.season_number == target_season_number,
-            )
-        )
-        if target_season is None:
+            # Reading TMDB updates its health, which must not stay pending.
+            await db.commit()
+            season_known = any(season.season_number == target_season_number for season in show_metadata.season_plan)
+        else:
+            season_known = await _show_season(db, target_show, target_season_number) is not None
+        if not season_known:
             await qbittorrent_client.close()
-            if staged_new_show:
-                await db.rollback()
             raise AppError("SEASON_NOT_FOUND", "The selected season is not present in Show metadata.", status_code=409)
-
-        profile_id_raw = target.get("quality_profile_id")
-        existing_assignment = await db.scalar(
-            select(MediaProfileOverride).where(MediaProfileOverride.show_id == target_show.id)
-        )
-        if existing_assignment is None and profile_id_raw:
-            db.add(
-                MediaProfileOverride(
-                    media_type=MediaType.SHOWS,
-                    show_id=target_show.id,
-                    quality_profile_id=UUID(str(profile_id_raw)),
-                    override_definition={},
-                    revision=1,
-                )
-            )
     qbittorrent_options = {
         "save_path": show_save_path,
         "category": selected_category,
@@ -679,12 +655,8 @@ async def download_search_result(
                 **qbittorrent_options,
             )
     except AppError:
-        if unattached_show_season:
-            await db.rollback()
         raise
     except Exception as exc:
-        if unattached_show_season:
-            await db.rollback()
         raise AppError("DOWNLOAD_SUBMISSION_FAILED", f"Could not submit torrent: {exc}", status_code=503) from exc
     finally:
         if torznab is not None:
@@ -719,8 +691,26 @@ async def download_search_result(
         result.target_entity_type = "movie"
         result.target_entity_id = committed_movie.id
     elif unattached_show_season:
-        if target_show is None or target_season is None:
+        if target_show is None:
+            target_show = await add_show_from_tmdb(
+                db, int(target["tmdb_id"]), monitored=True, library_id=new_title_library_id, metadata=show_metadata
+            )
+        target_season = await _show_season(db, target_show, target_season_number)
+        if target_season is None:
             raise AppError("SEARCH_TARGET_INVALID", "The Show season target could not be committed.", status_code=409)
+        profile_id_raw = target.get("quality_profile_id")
+        if profile_id_raw and await db.scalar(
+            select(MediaProfileOverride).where(MediaProfileOverride.show_id == target_show.id)
+        ) is None:
+            db.add(
+                MediaProfileOverride(
+                    media_type=MediaType.SHOWS,
+                    show_id=target_show.id,
+                    quality_profile_id=UUID(str(profile_id_raw)),
+                    override_definition={},
+                    revision=1,
+                )
+            )
         result.target_entity_type = "season"
         result.target_entity_id = target_season.id
 
@@ -796,6 +786,29 @@ async def download_search_result(
     )
 
 
+async def _show_season(db: AsyncSession, show: Show, season_number: int | None) -> Season | None:
+    return await db.scalar(select(Season).where(Season.show_id == show.id, Season.season_number == season_number))
+
+
+async def _undo_unsent_candidate(
+    db: AsyncSession, candidate_id: UUID, earlier: dict[UUID, dict[str, object]]
+) -> None:
+    """Put Upgrade Media back as it was when a picked release could not be sent."""
+
+    from app.services.upgrade_execution import execution_active
+
+    await db.rollback()
+    row = await db.get(UpgradeCandidate, candidate_id, populate_existing=True)
+    if row is None or execution_active(row):
+        return
+    if candidate_id in earlier:
+        for key, value in earlier[candidate_id].items():
+            setattr(row, key, value)
+    else:
+        await db.delete(row)
+    await db.commit()
+
+
 async def _grab_as_upgrade(
     db: AsyncSession,
     result: InteractiveSearchResult,
@@ -815,8 +828,14 @@ async def _grab_as_upgrade(
     """
 
     from app.services.upgrade_candidates import manual_movie_upgrade, manual_season_upgrade
-    from app.services.upgrade_execution import submit_upgrade_candidate
+    from app.services.upgrade_execution import execution_active, submit_upgrade_candidate
 
+    owner = UpgradeCandidate.movie_id if result.target_entity_type == "movie" else UpgradeCandidate.season_id
+    columns = [attribute.key for attribute in inspect(UpgradeCandidate).column_attrs]
+    earlier: dict[UUID, dict[str, object]] = {
+        row.id: {key: getattr(row, key) for key in columns}
+        for row in (await db.scalars(select(UpgradeCandidate).where(owner == result.target_entity_id))).all()
+    }
     movie: Movie | None = None
     season: Season | None = None
     if result.target_entity_type == "movie":
@@ -828,15 +847,24 @@ async def _grab_as_upgrade(
     if candidate is None:
         return None
     replaces = candidate.current_release_name
-    row = await submit_upgrade_candidate(
-        db,
-        candidate.id,
-        download_client_id=download_client_id,
-        category=category,
-        delete_old_media=True,
-        torznab_client_factory=torznab_factory,
-        qbittorrent_client_factory=qbittorrent_client_factory,
-    )
+    candidate_id = candidate.id
+    if not execution_active(candidate):
+        # Saved before the disk, the indexer and qBittorrent are asked, so the
+        # write lock is not held meanwhile; undone below if the pick fails.
+        await db.commit()
+    try:
+        row = await submit_upgrade_candidate(
+            db,
+            candidate_id,
+            download_client_id=download_client_id,
+            category=category,
+            delete_old_media=True,
+            torznab_client_factory=torznab_factory,
+            qbittorrent_client_factory=qbittorrent_client_factory,
+        )
+    except AppError:
+        await _undo_unsent_candidate(db, candidate_id, earlier)
+        raise
     await db.commit()
     assert row.selected_download_client_id is not None and row.submitted_at is not None
     request_poll(row.selected_download_client_id, after_seconds=1)

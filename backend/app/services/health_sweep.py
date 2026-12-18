@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from sqlalchemy import select
@@ -36,9 +37,13 @@ async def run_integration_health_sweep(job_id) -> None:
         skipped = 0
         results: dict[str, object] = {}
 
+        # Each result is saved before the next service is asked. Left pending,
+        # it would be written by the next query and hold SQLite's only write
+        # lock while every remaining service answers or times out.
         plex = await get_configured_plex(db)
         if plex is not None and plex.enabled and plex.token:
             result = await refresh_plex_health(db, plex)
+            await db.commit()
             results["plex"] = result
             checked += 1
             healthy += int(result.get("status") == "healthy")
@@ -49,6 +54,7 @@ async def run_integration_health_sweep(job_id) -> None:
         tmdb = await get_configured_tmdb(db)
         if tmdb is not None and tmdb.enabled and tmdb.api_key:
             result = await refresh_tmdb_health(db, tmdb)
+            await db.commit()
             results["tmdb"] = result
             checked += 1
             healthy += int(result.get("status") == "healthy")
@@ -62,6 +68,7 @@ async def run_integration_health_sweep(job_id) -> None:
                 skipped += 1
                 continue
             result = await refresh_indexer_health(db, indexer)
+            await db.commit()
             indexer_results.append({"id": str(indexer.id), "name": indexer.name, **result})
             checked += 1
             healthy += int(result.get("status") == "healthy")
@@ -75,13 +82,14 @@ async def run_integration_health_sweep(job_id) -> None:
                 skipped += 1
                 continue
             try:
-                reachable = Path(root.resolved_root_path).is_dir()
+                reachable = await asyncio.to_thread(Path(root.resolved_root_path).is_dir)
             except OSError:
                 reachable = False
             if reachable:
                 await mark_root_available(db, root)
             else:
                 await mark_root_unavailable(db, root)
+            await db.commit()
             root_results.append({"id": str(root.id), "name": root.name, "status": "available" if reachable else "unavailable"})
             checked += 1
             healthy += int(reachable)

@@ -210,6 +210,9 @@ async def submit_upgrade_candidate(
     else:
         await _assert_writable_target(db, row, releases)
         await _assert_old_torrents_archived(db, row)
+    # The indexer and qBittorrent are asked next. Anything still pending would
+    # hold SQLite's only write lock until they answer.
+    await db.commit()
 
     indexer = await get_configured_indexer(db, row.indexer_id) if row.indexer_id else None
     if indexer is None or not indexer.enabled or not indexer.api_key:
@@ -579,10 +582,14 @@ async def advance_upgrade_handoff(
 
     now = utcnow()
     row.validated_at = row.validated_at or now
+    # What was validated is saved here, and each removed torrent below, so the
+    # write lock is never held while the disk is read or qBittorrent answers.
+    # The candidate keeps its state until the end: an interrupted handoff is
+    # taken up again by a later poll.
+    await db.commit()
+    live_old = await _old_live_torrents(db, row, exclude_torrent_id=torrent.id)
     if row.target_key.startswith("replace:"):
-        for old_torrent, _observation, discovered_cross_seed in await _old_live_torrents(
-            db, row, exclude_torrent_id=torrent.id
-        ):
+        for old_torrent, _observation, discovered_cross_seed in live_old:
             old_torrent.metadata_json = {
                 **old_torrent.metadata_json,
                 "replacement_candidate_id": str(row.id),
@@ -592,7 +599,6 @@ async def advance_upgrade_handoff(
         row.execution_state = "cleanup_required"
         row.execution_error = None
         return row
-    live_old = await _old_live_torrents(db, row, exclude_torrent_id=torrent.id)
     for old_torrent, _observation, _discovered_cross_seed in live_old:
         if old_torrent.archive_state != TorrentArchiveState.ARCHIVED:
             row.execution_state = "handoff_attention"
@@ -605,6 +611,7 @@ async def advance_upgrade_handoff(
         if client is None or not client.enabled:
             failures.append(f"qBittorrent client {observation.download_client_id} is unavailable")
             continue
+        await db.commit()
         adapter = None
         try:
             adapter = qbittorrent_client_factory(client.url, client.username or "", client.password or "")
@@ -635,6 +642,10 @@ async def advance_upgrade_handoff(
         row.execution_error = "Replacement validated, but the old torrent could not be removed: " + "; ".join(failures)
         return row
 
+    core: dict[str, Any] | None = None
+    if bool((row.comparison_snapshot or {}).get("delete_old_media_after_upgrade")):
+        await db.commit()
+        core = await _cleanup_core(db, row)
     row.old_torrents_removed_at = now
     row.execution_state = "cleanup_required"
     row.execution_error = None
@@ -646,8 +657,7 @@ async def advance_upgrade_handoff(
         message="Replacement validated and old qBittorrent torrents removed without deleting their files.",
         details={"candidate_id": str(row.id), "torrent_id": str(torrent.id), "old_release_ids": list(row.current_release_ids or [])},
     )
-    if bool((row.comparison_snapshot or {}).get("delete_old_media_after_upgrade")):
-        core = await _cleanup_core(db, row)
+    if core is not None:
         if core["blocked"]:
             await _block_automatic_cleanup(db, row, core["blocked"])
         else:

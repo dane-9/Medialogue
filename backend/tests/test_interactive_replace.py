@@ -4,6 +4,7 @@ import asyncio
 from pathlib import Path
 from uuid import UUID
 
+import pytest
 from sqlalchemy import select
 
 from app.api import downloads as downloads_api
@@ -26,6 +27,9 @@ from app.models.domain import (
     UpgradeCandidate,
 )
 from tests.test_upgrade_execution import FakeQBitBehavior, _create_integrations, _login, client  # noqa: F401
+
+
+pytestmark = pytest.mark.usefixtures("write_lock_free")
 
 
 class _Torznab:
@@ -144,3 +148,34 @@ def test_a_lower_quality_cannot_replace_and_nothing_is_sent(client) -> None:
     assert "Turn off Replace" in response.json()["error"]["message"]
     assert qbit.submissions == []
     assert _candidates() == []
+
+
+@pytest.mark.parametrize("offered_before", [False, True])
+def test_a_pick_that_could_not_be_sent_leaves_upgrade_media_as_it_was(client, monkeypatch, offered_before) -> None:
+    test_client, tmp_path = client
+
+    async def refuse(self, *args, **kwargs):
+        raise RuntimeError("qBittorrent is down")
+
+    monkeypatch.setattr("tests.test_upgrade_execution.FakeQBitClient.add_url", refuse)
+    if offered_before:
+        seed = _seed
+
+        async def seed_with_offer(*args, **kwargs):
+            movie_id = await seed(*args, **kwargs)
+            async with db_session.async_session_factory() as db:
+                release = await db.scalar(select(MovieRelease))
+                db.add(UpgradeCandidate(
+                    target_key=f"movie-release:{release.id}", media_type=MediaType.MOVIES, movie_id=movie_id,
+                    current_release_ids=[str(release.id)], current_release_name=release.raw_release_name,
+                    indexer_name="Earlier", guid="earlier", title="Upgrade.Movie.2024.2160p.BluRay-EARLIER",
+                ))
+                await db.commit()
+            return movie_id
+
+        monkeypatch.setattr("tests.test_interactive_replace._seed", seed_with_offer)
+    response, _qbit = _run(test_client, tmp_path, "Upgrade.Movie.2024.2160p.WEB-DL-GRP", replace=True)
+    assert response.status_code == 503, response.text
+    assert [(row.title, row.indexer_name, row.execution_state) for row in _candidates()] == (
+        [("Upgrade.Movie.2024.2160p.BluRay-EARLIER", "Earlier", None)] if offered_before else []
+    )

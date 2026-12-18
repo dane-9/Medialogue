@@ -7,6 +7,7 @@ import hashlib
 import json
 import shutil
 import time
+from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,10 @@ from app.services.upgrade_payloads import _ids, _inside, _old_live_torrents, _pa
 
 CONFIRMATION_TTL_SECONDS = 10 * 60
 
+#: One cleanup of a candidate at a time: the files are deleted between two
+#: transactions, so the database no longer keeps a second one out.
+_cleanup_locks: defaultdict[UUID, asyncio.Lock] = defaultdict(asyncio.Lock)
+
 
 async def _block_automatic_cleanup(db: AsyncSession, row: UpgradeCandidate, blocked: list[str]) -> None:
     row.execution_state = "handoff_attention"
@@ -63,8 +68,9 @@ async def _block_automatic_cleanup(db: AsyncSession, row: UpgradeCandidate, bloc
 async def run_automatic_cleanups(db: AsyncSession) -> int:
     """Delete pre-authorized superseded media for committed, validated handoffs.
 
-    Each candidate runs in its own transaction: database state is flushed
-    first, files are deleted, then the transaction commits immediately.
+    Files are deleted with no transaction open, then the result is saved. The
+    pending mark goes with that save, so an interrupted cleanup runs again and
+    finishes what is left.
     """
 
     rows = (
@@ -74,21 +80,17 @@ async def run_automatic_cleanups(db: AsyncSession) -> int:
     completed = 0
     for candidate_id in pending_ids:
         try:
-            row = await db.scalar(select(UpgradeCandidate).where(UpgradeCandidate.id == candidate_id).with_for_update())
-            if row is None or row.execution_state != "cleanup_required":
-                continue
-            core = await _cleanup_core(db, row)
-            if core["blocked"]:
-                await _block_automatic_cleanup(db, row, core["blocked"])
-            else:
-                row.comparison_snapshot = {
-                    key: value
-                    for key, value in (row.comparison_snapshot or {}).items()
-                    if key != "automatic_cleanup_pending"
-                }
-                await _perform_cleanup(db, row, core, automatic=True)
-                completed += 1
-            await db.commit()
+            async with _cleanup_locks[candidate_id]:
+                row = await _candidate(db, candidate_id)
+                if row is None or row.execution_state != "cleanup_required":
+                    continue
+                core = await _cleanup_core(db, row)
+                if core["blocked"]:
+                    await _block_automatic_cleanup(db, row, core["blocked"])
+                else:
+                    await _perform_cleanup(db, row, core, automatic=True)
+                    completed += 1
+                await db.commit()
         except Exception:
             await db.rollback()
             import logging
@@ -97,6 +99,18 @@ async def run_automatic_cleanups(db: AsyncSession) -> int:
                 "Automatic upgrade cleanup failed", extra={"candidate_id": str(candidate_id)}
             )
     return completed
+
+
+async def _candidate(db: AsyncSession, candidate_id: UUID) -> UpgradeCandidate | None:
+    """The candidate as it is now, not as this session last read it."""
+
+    return await db.scalar(
+        select(UpgradeCandidate).where(UpgradeCandidate.id == candidate_id).execution_options(populate_existing=True)
+    )
+
+
+# The helpers below read or change the disk and run in a thread: on a network
+# drive they would otherwise stop the whole app from answering.
 
 
 def _file_stat(path: Path) -> dict[str, Any]:
@@ -114,6 +128,69 @@ def _directory_inventory(path: Path) -> list[dict[str, Any]]:
         except FileNotFoundError:
             continue
     return rows
+
+
+def _present_file_stat(path: Path) -> dict[str, Any] | None:
+    return _file_stat(path) if path.exists() and path.is_file() else None
+
+
+def _unsafe_target(path: Path, root_path: Path) -> bool:
+    return not _inside(path, root_path) or path.resolve(strict=False) == root_path.resolve(strict=False)
+
+
+def _present_inventory(path: Path) -> list[dict[str, Any]]:
+    return _directory_inventory(path) if path.exists() else []
+
+
+def _release_file_targets(path: Path, protected_keys: set[str], tracked_keys: set[str]) -> list[dict[str, Any]]:
+    """An outgoing episode file and the sidecars that belong to it."""
+
+    prefix = f"{path.stem}."
+    siblings: list[Path] = []
+    if path.parent.exists():
+        for sibling in path.parent.iterdir():
+            if not (sibling.is_file() or sibling.is_symlink()):
+                continue
+            if sibling.name == path.name:
+                siblings.append(sibling)
+                continue
+            # Only true sidecars (subtitles, nfo, artwork) share the
+            # stem. Another video file with a longer name, such as a
+            # REPACK of the same episode, is separate media.
+            if (
+                sibling.name.startswith(prefix)
+                and sibling.suffix.casefold() not in VIDEO_SUFFIXES
+                and _path_key(sibling) not in protected_keys
+                and _path_key(sibling) not in tracked_keys
+            ):
+                siblings.append(sibling)
+    if not siblings and path.exists():
+        siblings = [path]
+    targets: list[dict[str, Any]] = []
+    for sibling in siblings:
+        try:
+            targets.append({"path": str(sibling), "kind": "file", "inventory": [_file_stat(sibling)]})
+        except FileNotFoundError:
+            continue
+    return targets
+
+
+def _delete_targets(targets: list[dict[str, Any]]) -> list[str]:
+    deleted: list[str] = []
+    for target in targets:
+        path = Path(str(target["path"]))
+        if not path.exists() and not path.is_symlink():
+            continue
+        if target["kind"] == "directory":
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+        deleted.append(str(path))
+    return deleted
+
+
+def _missing_paths(paths: set[Path]) -> set[Path]:
+    return {path for path in paths if not path.exists()}
 
 
 async def _replacement_cleanup_guard(db: AsyncSession, row: UpgradeCandidate) -> tuple[list[str], list[dict[str, Any]]]:
@@ -153,10 +230,11 @@ async def _replacement_cleanup_guard(db: AsyncSession, row: UpgradeCandidate) ->
             for media_file in tracked:
                 path = Path(directory.resolved_path) / media_file.relative_path
                 try:
-                    if not path.exists() or not path.is_file():
+                    stat = await asyncio.to_thread(_present_file_stat, path)
+                    if stat is None:
                         blocked.append(f"{path}: replacement media is missing")
                         continue
-                    evidence.append(_file_stat(path))
+                    evidence.append(stat)
                 except OSError:
                     blocked.append(f"{path}: replacement media could not be verified")
     else:
@@ -183,12 +261,13 @@ async def _replacement_cleanup_guard(db: AsyncSession, row: UpgradeCandidate) ->
         for episode_id, media_file, directory in rows:
             path = Path(directory.resolved_path) / media_file.relative_path
             try:
-                if not path.exists() or not path.is_file():
+                stat = await asyncio.to_thread(_present_file_stat, path)
+                if stat is None:
                     continue
                 verified_episodes.add(episode_id)
                 key = str(path)
                 if key not in seen_paths:
-                    evidence.append(_file_stat(path))
+                    evidence.append(stat)
                     seen_paths.add(key)
             except OSError:
                 continue
@@ -213,7 +292,7 @@ async def _cleanup_core(db: AsyncSession, row: UpgradeCandidate) -> dict[str, An
     # Replacement media must never fall inside a deletion target, whether it
     # shares the old folder, is nested below it, or matches a sidecar prefix.
     protected = [Path(str(item["path"])) for item in replacement_guard if item.get("path")]
-    protected_keys = {_path_key(path) for path in protected}
+    protected_keys = await asyncio.to_thread(lambda: {_path_key(path) for path in protected})
 
     if row.media_type == MediaType.MOVIES:
         directories = list(
@@ -229,11 +308,11 @@ async def _cleanup_core(db: AsyncSession, row: UpgradeCandidate) -> dict[str, An
             if root is None or not root.enabled or root.access_mode != AccessMode.READ_WRITE:
                 blocked.append(f"{path}: media folder is not read/write")
                 continue
-            if not folder_writable(root.resolved_root_path):
+            if not await asyncio.to_thread(folder_writable, root.resolved_root_path):
                 blocked.append(f"{path}: media folder is mounted read-only")
                 continue
             root_path = Path(root.resolved_root_path)
-            if not _inside(path, root_path) or path.resolve(strict=False) == root_path.resolve(strict=False) or path.is_symlink():
+            if path.is_symlink() or await asyncio.to_thread(_unsafe_target, path, root_path):
                 blocked.append(f"{path}: unsafe deletion target")
                 continue
             shared = await db.scalar(
@@ -252,7 +331,7 @@ async def _cleanup_core(db: AsyncSession, row: UpgradeCandidate) -> dict[str, An
             if any(_inside(item, path) for item in protected):
                 blocked.append(f"{path}: directory contains the replacement media")
                 continue
-            inventory = _directory_inventory(path) if path.exists() else []
+            inventory = await asyncio.to_thread(_present_inventory, path)
             targets.append({"path": str(path), "kind": "directory", "inventory": inventory})
     else:
         rows = (
@@ -267,7 +346,7 @@ async def _cleanup_core(db: AsyncSession, row: UpgradeCandidate) -> dict[str, An
         # deletable as "sidecars" of an outgoing file.
         old_id_set = set(old_ids)
         directory_ids = {directory.id for _media_file, directory in rows}
-        tracked_keys: set[str] = set()
+        tracked_paths: set[Path] = set()
         if directory_ids:
             neighbours = (
                 await db.execute(
@@ -285,7 +364,8 @@ async def _cleanup_core(db: AsyncSession, row: UpgradeCandidate) -> dict[str, An
                     if value is not None
                 }
                 if not owners or not owners.issubset(old_id_set):
-                    tracked_keys.add(_path_key(Path(neighbour_directory.resolved_path) / neighbour.relative_path))
+                    tracked_paths.add(Path(neighbour_directory.resolved_path) / neighbour.relative_path)
+        tracked_keys = await asyncio.to_thread(lambda: {_path_key(path) for path in tracked_paths})
         seen_files: set[UUID] = set()
         file_targets: dict[str, dict[str, Any]] = {}
         for media_file, directory in rows:
@@ -305,44 +385,19 @@ async def _cleanup_core(db: AsyncSession, row: UpgradeCandidate) -> dict[str, An
             if root is None or not root.enabled or root.access_mode != AccessMode.READ_WRITE:
                 blocked.append(f"{path}: media folder is not read/write")
                 continue
-            if not folder_writable(root.resolved_root_path):
+            if not await asyncio.to_thread(folder_writable, root.resolved_root_path):
                 blocked.append(f"{path}: media folder is mounted read-only")
                 continue
             root_path = Path(root.resolved_root_path)
-            if not _inside(path, root_path) or path.resolve(strict=False) == root_path.resolve(strict=False):
+            if await asyncio.to_thread(_unsafe_target, path, root_path):
                 blocked.append(f"{path}: unsafe deletion target")
                 continue
-            if _path_key(path) in protected_keys:
+            if await asyncio.to_thread(_path_key, path) in protected_keys:
                 blocked.append(f"{path}: file is the replacement media")
                 continue
             media_file_ids.add(media_file.id)
-            parent = path.parent
-            prefix = f"{path.stem}."
-            siblings = []
-            if parent.exists():
-                for sibling in parent.iterdir():
-                    if not (sibling.is_file() or sibling.is_symlink()):
-                        continue
-                    if sibling.name == path.name:
-                        siblings.append(sibling)
-                        continue
-                    # Only true sidecars (subtitles, nfo, artwork) share the
-                    # stem. Another video file with a longer name, such as a
-                    # REPACK of the same episode, is separate media.
-                    if (
-                        sibling.name.startswith(prefix)
-                        and sibling.suffix.casefold() not in VIDEO_SUFFIXES
-                        and _path_key(sibling) not in protected_keys
-                        and _path_key(sibling) not in tracked_keys
-                    ):
-                        siblings.append(sibling)
-            if not siblings and path.exists():
-                siblings = [path]
-            for sibling in siblings:
-                try:
-                    file_targets[str(sibling)] = {"path": str(sibling), "kind": "file", "inventory": [_file_stat(sibling)]}
-                except FileNotFoundError:
-                    continue
+            for target in await asyncio.to_thread(_release_file_targets, path, protected_keys, tracked_keys):
+                file_targets[target["path"]] = target
         targets.extend(file_targets.values())
 
     total_bytes = sum(int(item.get("size") or 0) for target in targets for item in target.get("inventory") or [])
@@ -392,19 +447,13 @@ async def _perform_cleanup(
     *,
     automatic: bool,
 ) -> dict[str, Any]:
-    # Surface any pending database error before anything irreversible runs.
-    # Callers commit immediately after this returns.
-    await db.flush()
-    deleted: list[str] = []
-    for target in core["targets"]:
-        path = Path(str(target["path"]))
-        if not path.exists() and not path.is_symlink():
-            continue
-        if target["kind"] == "directory":
-            await asyncio.to_thread(shutil.rmtree, path)
-        else:
-            await asyncio.to_thread(path.unlink)
-        deleted.append(str(path))
+    # Nothing may be pending while the files go: deleting a season from a
+    # network drive can take minutes, and SQLite's only write lock would be
+    # held for all of it. Until the result is saved below, the candidate still
+    # waits for its cleanup, so an interrupted one is simply run again.
+    await db.commit()
+    deleted = await asyncio.to_thread(_delete_targets, core["targets"])
+    await db.refresh(row)
 
     now = utcnow()
     old_ids = _ids(row.current_release_ids)
@@ -419,9 +468,9 @@ async def _perform_cleanup(
                 )
             ).all()
         )
+        gone = await asyncio.to_thread(_missing_paths, {Path(directory.resolved_path) for directory in directories})
         for directory in directories:
-            path = Path(directory.resolved_path)
-            if not path.exists():
+            if Path(directory.resolved_path) in gone:
                 directory.exists = False
                 directory.missing_since = directory.missing_since or now
                 directory.last_exists_check_at = now
@@ -435,12 +484,14 @@ async def _perform_cleanup(
     else:
         media_file_ids = [UUID(value) for value in core.get("media_file_ids") or []]
         files = list((await db.scalars(select(MediaFile).where(MediaFile.id.in_(media_file_ids)))).all()) if media_file_ids else []
+        file_paths: dict[UUID, Path] = {}
         for media_file in files:
             directory = await db.get(MediaDirectory, media_file.media_directory_id)
-            if directory is None:
-                continue
-            path = Path(directory.resolved_path) / media_file.relative_path
-            if not path.exists():
+            if directory is not None:
+                file_paths[media_file.id] = Path(directory.resolved_path) / media_file.relative_path
+        gone = await asyncio.to_thread(_missing_paths, set(file_paths.values()))
+        for media_file in files:
+            if file_paths.get(media_file.id) in gone:
                 media_file.exists = False
                 media_file.missing_since = media_file.missing_since or now
                 media_file.last_exists_check_at = now
@@ -457,6 +508,9 @@ async def _perform_cleanup(
                 if episode is not None:
                     await refresh_episode_presence(db, episode)
 
+    row.comparison_snapshot = {
+        key: value for key, value in (row.comparison_snapshot or {}).items() if key != "automatic_cleanup_pending"
+    }
     row.cleanup_completed_at = now
     row.execution_state = "completed"
     row.execution_error = None
@@ -497,7 +551,16 @@ async def commit_cleanup(db: AsyncSession, candidate_id: UUID, confirmation_toke
     if expiry < int(time.time()):
         raise AppError("CONFIRMATION_EXPIRED", "Upgrade cleanup preview expired. Review the filesystem again.", status_code=409)
 
-    row = await db.scalar(select(UpgradeCandidate).where(UpgradeCandidate.id == candidate_id).with_for_update())
+    async with _cleanup_locks[candidate_id]:
+        result = await _commit_reviewed_cleanup(db, candidate_id, payload, digest)
+        await db.commit()
+        return result
+
+
+async def _commit_reviewed_cleanup(
+    db: AsyncSession, candidate_id: UUID, payload: dict[str, Any], digest: str
+) -> dict[str, Any]:
+    row = await _candidate(db, candidate_id)
     if row is None:
         raise AppError("NOT_FOUND", "Upgrade candidate was not found.", status_code=404)
     if row.execution_state != "cleanup_required":
