@@ -16,7 +16,7 @@ from app.services.housekeeping import run_scheduled_housekeeping
 from app.services.plex_sync import run_plex_library_sync
 from app.services.scheduled_media import run_full_media_folder_scan, run_known_media_verification
 from app.services.upgrade_candidates import run_upgrade_search_job
-from app.services.jobs import create_job, publish_job_status
+from app.services.jobs import create_job, publish_job_status, with_lock_retries
 from app.services.runtime_jobs import launch_runtime_job
 
 
@@ -194,19 +194,22 @@ async def _active_job(db: AsyncSession, schedule_id: UUID) -> Job | None:
 
 
 async def _finish_schedule(schedule_id: UUID, job_id: UUID) -> None:
-    async with db_session.async_session_factory() as db:
-        schedule = await db.get(Schedule, schedule_id)
-        job = await db.get(Job, job_id)
-        if schedule is None or job is None:
-            return
-        schedule.last_started_at = job.started_at or schedule.last_started_at
-        schedule.last_finished_at = job.finished_at or utcnow()
-        schedule.last_status = job.status.value
-        started = _aware(schedule.last_started_at)
-        finished = _aware(schedule.last_finished_at)
-        schedule.last_duration_ms = max(0, round((finished - started).total_seconds() * 1000)) if started and finished else None
-        schedule.next_run_at = utcnow() + timedelta(seconds=schedule_interval(schedule)) if schedule.enabled else None
-        await db.commit()
+    async def attempt() -> None:
+        async with db_session.async_session_factory() as db:
+            schedule = await db.get(Schedule, schedule_id)
+            job = await db.get(Job, job_id)
+            if schedule is None or job is None:
+                return
+            schedule.last_started_at = job.started_at or schedule.last_started_at
+            schedule.last_finished_at = job.finished_at or utcnow()
+            schedule.last_status = job.status.value
+            started = _aware(schedule.last_started_at)
+            finished = _aware(schedule.last_finished_at)
+            schedule.last_duration_ms = max(0, round((finished - started).total_seconds() * 1000)) if started and finished else None
+            schedule.next_run_at = utcnow() + timedelta(seconds=schedule_interval(schedule)) if schedule.enabled else None
+            await db.commit()
+
+    await with_lock_retries(attempt)
 
 
 async def _run_schedule(schedule_id: UUID, job_id: UUID) -> None:

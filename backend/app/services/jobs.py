@@ -164,8 +164,9 @@ async def checkpoint_job(
 async def with_lock_retries(work: Callable[[], Awaitable[Any]]) -> Any:
     """Run ``work``, trying again while SQLite reports the database is locked.
 
-    A job's final status has to reach the database: if it does not, the job
-    reads as running until the next restart and its task cannot run again.
+    Work that writes must roll back a failed transaction or open a fresh
+    session before retrying. This also lets a job persist its final status
+    when another writer temporarily holds the lock.
     """
 
     for attempt in range(_LOCK_RETRIES):
@@ -174,7 +175,7 @@ async def with_lock_retries(work: Callable[[], Awaitable[Any]]) -> Any:
         except OperationalError as exc:
             if "locked" not in str(exc) or attempt == _LOCK_RETRIES - 1:
                 raise
-            logger.warning("database was locked saving a job's status; trying again")
+            logger.warning("database was locked; retrying the operation")
             await asyncio.sleep(_LOCK_RETRY_SECONDS)
 
 

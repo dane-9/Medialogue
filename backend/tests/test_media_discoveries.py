@@ -1111,6 +1111,53 @@ def test_adding_runs_as_one_background_job_that_a_second_request_reuses(client: 
     assert client.get("/api/v1/discoveries/add-job").json() is None
 
 
+def test_add_job_survives_item_rollback_and_retries_database_lock(client: TestClient, tmp_path: Path, monkeypatch) -> None:
+    import sqlite3
+
+    from sqlalchemy.exc import OperationalError
+
+    from app.api import discoveries as discoveries_api
+    from app.services import jobs as jobs_module
+
+    launched = []
+    monkeypatch.setattr(discoveries_api, "launch_runtime_job", lambda job_id, factory: launched.append(factory) or True)
+    monkeypatch.setattr(jobs_module, "_LOCK_RETRY_SECONDS", 0)
+    headers = login(client)
+    configure_tmdb(client, headers)
+    root = tmp_path / "movies"
+    for name in ("Dune.2021.2160p.UHD.BluRay", "Arrival.2016.1080p.BluRay"):
+        (root / name).mkdir(parents=True)
+        (root / name / "movie.mkv").write_bytes(b"movie")
+    created = create_root(client, headers, root, "movies")
+    scan(client, headers, created["id"])
+    items = client.get("/api/v1/discoveries?page_size=250").json()["items"]
+    ids = {item["selected"]["tmdb_id"]: item["id"] for item in items}
+
+    original_add = discoveries_api.add_movie_from_tmdb
+    attempts = []
+
+    async def add_movie(db, tmdb_id, **kwargs):
+        attempts.append(tmdb_id)
+        if tmdb_id == 438631:
+            raise RuntimeError("TMDB lookup timed out")
+        if attempts.count(tmdb_id) == 1:
+            raise OperationalError("INSERT", {}, sqlite3.OperationalError("database is locked"))
+        return await original_add(db, tmdb_id, **kwargs)
+
+    monkeypatch.setattr(discoveries_api, "add_movie_from_tmdb", add_movie)
+    accepted = client.post("/api/v1/discoveries/add-job", headers=headers, json={"ids": [ids[329865], ids[438631]]})
+    assert accepted.status_code == 202
+    asyncio.run(launched[0]())
+    job = client.get(f"/api/v1/jobs/{accepted.json()['job_id']}").json()
+    assert job["status"] == "completed", job
+    assert job["summary"]["added"] == 1
+    assert job["summary"]["failed"] == 1
+    assert "TMDB lookup timed out" in job["summary"]["failures"][0]
+    assert job["progress"]["current"] == 2
+    assert attempts == [329865, 329865, 438631]
+    assert client.get("/api/v1/discoveries/count").json()["count"] == 1
+
+
 def test_approved_new_media_joins_the_library_of_its_folder(client: TestClient, tmp_path: Path) -> None:
     headers = login(client)
     configure_tmdb(client, headers)

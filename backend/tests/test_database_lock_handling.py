@@ -2,6 +2,8 @@
 
 import asyncio
 import sqlite3
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -12,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.services import jobs as jobs_module
 from app.services import quality_profiles as profiles_module
+from app.services import scheduler
+from app.models.domain import JobStatus, Schedule
 from app.services.jobs import with_lock_retries
 from app.services.qbittorrent import _claim_write_lock
 
@@ -85,6 +89,33 @@ async def test_retries_give_up_eventually_and_other_errors_are_not_retried(no_re
     with pytest.raises(OperationalError):
         await with_lock_retries(different)
     assert len(other) == 1
+
+
+async def test_schedule_finish_retries_in_a_fresh_transaction(monkeypatch, no_retry_wait):
+    now = datetime.now(timezone.utc)
+    job = SimpleNamespace(started_at=now - timedelta(seconds=2), finished_at=now, status=JobStatus.COMPLETED)
+    attempts = []
+
+    @asynccontextmanager
+    async def factory():
+        schedule = SimpleNamespace(last_started_at=None, enabled=True, expression="300")
+        attempts.append(schedule)
+
+        async def get(model, _id):
+            return schedule if model is Schedule else job
+
+        async def commit():
+            if len(attempts) == 1:
+                raise _locked()
+
+        yield SimpleNamespace(get=get, commit=commit)
+
+    monkeypatch.setattr(scheduler.db_session, "async_session_factory", factory)
+    await scheduler._finish_schedule(uuid4(), uuid4())
+    assert len(attempts) == 2
+    assert attempts[1].last_finished_at == now
+    assert attempts[1].last_status == "completed"
+    assert attempts[1].last_duration_ms == 2000
 
 
 class _Result:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8,6 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -55,12 +57,13 @@ from app.services.qbittorrent import reprocess_torrents_at
 from app.services.reconciliation import prefetch_plex_snapshot, reconcile_movie_directory
 from app.services.shows import add_show_from_tmdb, reconcile_show_directory
 from app.services.tmdb import get_tmdb_configuration
-from app.services.jobs import create_job, update_job
+from app.services.jobs import TERMINAL_JOB_STATES, checkpoint_job, create_job, run_job, update_job, with_lock_retries
 from app.services.runtime_jobs import launch_runtime_job
 from app.services.shared_results import pin_shared_result, shared_result
 from app.schemas.jobs import JobAcceptedResponse, JobResponse
 
 router = APIRouter(prefix="/discoveries", tags=["discoveries"])
+logger = logging.getLogger(__name__)
 
 
 def utcnow() -> datetime:
@@ -482,6 +485,8 @@ async def _approve_one(db: AsyncSession, discovery: MediaDiscovery, client_facto
                     library_id=library_id,
                     source="new_media",
                 )
+            except OperationalError:
+                raise
             except Exception as exc:
                 await db.rollback()
                 raise AppError("TMDB_MOVIE_METADATA_FAILED", f"Could not add the selected movie: {exc}", status_code=503) from exc
@@ -506,6 +511,8 @@ async def _approve_one(db: AsyncSession, discovery: MediaDiscovery, client_facto
                     client_factory=client_factory,
                     library_id=library_id,
                 )
+            except OperationalError:
+                raise
             except Exception as exc:
                 await db.rollback()
                 raise AppError("TMDB_SHOW_METADATA_FAILED", f"Could not add the selected show: {exc}", status_code=503) from exc
@@ -516,9 +523,14 @@ async def _approve_one(db: AsyncSession, discovery: MediaDiscovery, client_facto
     discovery.approved_media_id = media.id
     discovery.reviewed_at = utcnow()
     await db.commit()
-    await db.refresh(discovery)
     # After the commit, so the poll that picks these up can see the new title.
-    await reprocess_torrents_at(db, observation.path)
+    # If this optional cache invalidation fails, the periodic poll will retry
+    # the torrent anyway. The import itself is already committed.
+    try:
+        await reprocess_torrents_at(db, observation.path)
+    except OperationalError:
+        await db.rollback()
+        logger.warning("Could not mark torrents for reprocessing after import", exc_info=True)
     return discovery
 
 
@@ -528,7 +540,6 @@ async def _ignore_one(db: AsyncSession, discovery: MediaDiscovery) -> MediaDisco
     discovery.new_media_state = NewMediaState.IGNORED
     discovery.reviewed_at = utcnow()
     await db.commit()
-    await db.refresh(discovery)
     return discovery
 
 
@@ -540,7 +551,6 @@ async def _restore_one(db: AsyncSession, discovery: MediaDiscovery) -> MediaDisc
     discovery.new_media_state = NewMediaState.PENDING
     discovery.reviewed_at = None
     await db.commit()
-    await db.refresh(discovery)
     return discovery
 
 
@@ -718,18 +728,29 @@ async def _apply_bulk(
     for discovery_id in ids:
         if discovery_id in unavailable or discovery_id in batch_collision_ids:
             continue
+
+        async def apply_one() -> None:
+            try:
+                discovery = await _get_discovery(db, discovery_id)
+                if action == "approve":
+                    await _approve_one(db, discovery, client_factory)
+                elif action == "restore":
+                    await _restore_one(db, discovery)
+                else:
+                    await _ignore_one(db, discovery)
+            except OperationalError:
+                # Retry the entire uncommitted item with a fresh transaction.
+                await db.rollback()
+                raise
+
         try:
-            discovery = await _get_discovery(db, discovery_id)
-            if action == "approve":
-                await _approve_one(db, discovery, client_factory)
-            elif action == "restore":
-                await _restore_one(db, discovery)
-            else:
-                await _ignore_one(db, discovery)
+            await with_lock_retries(apply_one)
             approved.append(discovery_id)
         except AppError as exc:
             await db.rollback()
             failures.append(MediaDiscoveryBulkFailure(id=discovery_id, code=exc.code, message=exc.message))
+        except OperationalError as exc:
+            failures.append(MediaDiscoveryBulkFailure(id=discovery_id, code="DISCOVERY_DATABASE_ERROR", message=str(exc)))
     return approved, failures
 
 
@@ -795,41 +816,43 @@ async def current_add_job(
 
 
 async def run_add_job(job_id: UUID, ids: list[UUID]) -> None:
-    from app.db import session as db_session
+    async def worker(db: AsyncSession, job: Job) -> None:
+        async def save_checkpoint(*, status=None, progress=None, summary=None) -> bool:
+            async def attempt() -> bool:
+                # A failed item rolls back the session and expires every ORM
+                # object, including the job. Reload it before reading or saving
+                # its state, and retry a locked write in a fresh transaction.
+                await db.rollback()
+                await db.refresh(job)
+                if job.status in TERMINAL_JOB_STATES:
+                    return False
+                await checkpoint_job(db, job, status=status, progress=progress, summary=summary)
+                return True
 
-    async with db_session.async_session_factory() as db:
-        job = await db.get(Job, job_id)
-        if job is None:
+            return await with_lock_retries(attempt)
+
+        summary = dict(job.summary or {})
+        if not await save_checkpoint(status=JobStatus.RUNNING):
             return
-        await update_job(db, job, status=JobStatus.RUNNING)
-        await db.commit()
         added = failed = 0
         failures: list[str] = []
-        try:
-            for start in range(0, len(ids), ADD_JOB_CHUNK):
-                await db.refresh(job)
-                if job.status == JobStatus.CANCELLED:
-                    return
-                chunk = ids[start : start + ADD_JOB_CHUNK]
-                succeeded, chunk_failures = await _apply_bulk(db, chunk, "approve", get_tmdb_client_factory())
-                added += len(succeeded)
-                failed += len(chunk_failures)
-                failures = (failures + [item.message for item in chunk_failures])[-ADD_JOB_FAILURES_KEPT:]
-                done = start + len(chunk)
-                await update_job(
-                    db, job,
-                    progress={"current": done, "total": len(ids), "percent": round(done * 100 / len(ids), 1)},
-                    summary={**dict(job.summary or {}), "done": done, "added": added, "failed": failed, "failures": failures},
-                )
-                await db.commit()
-            message = f"Added {added} to the library" + (f"; {failed} could not be added" if failed else "")
-            await update_job(db, job, status=JobStatus.COMPLETED,
-                             summary={**dict(job.summary or {}), "message": message})
-            await db.commit()
-        except Exception as exc:
-            await db.rollback()
-            job = await db.get(Job, job_id)
-            if job is not None:
-                await update_job(db, job, status=JobStatus.FAILED, error={"message": str(exc)})
-                await db.commit()
-            raise
+        for start in range(0, len(ids), ADD_JOB_CHUNK):
+            await db.refresh(job)
+            if job.status in TERMINAL_JOB_STATES:
+                return
+            chunk = ids[start : start + ADD_JOB_CHUNK]
+            succeeded, chunk_failures = await _apply_bulk(db, chunk, "approve", get_tmdb_client_factory())
+            added += len(succeeded)
+            failed += len(chunk_failures)
+            failures = (failures + [item.message for item in chunk_failures])[-ADD_JOB_FAILURES_KEPT:]
+            done = start + len(chunk)
+            summary.update(done=done, added=added, failed=failed, failures=failures)
+            if not await save_checkpoint(
+                progress={"current": done, "total": len(ids), "percent": round(done * 100 / len(ids), 1)},
+                summary=dict(summary),
+            ):
+                return
+        summary["message"] = f"Added {added} to the library" + (f"; {failed} could not be added" if failed else "")
+        await save_checkpoint(status=JobStatus.COMPLETED, summary=summary)
+
+    await run_job(job_id, worker, failure_code="NEW_MEDIA_ADD_FAILED", failure_message="New Media import failed.")
