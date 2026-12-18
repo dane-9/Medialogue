@@ -39,6 +39,18 @@ def configure_database(database_url: str) -> None:
     async_session_factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 
+async def release_connection(db: AsyncSession) -> None:
+    """Give a reading request's connection back before it waits for something.
+
+    Signing in read from the database, so every request holds a connection from
+    its start. Requests waiting for a list that is being built held them all,
+    and then no other page could load either. The session takes a new connection
+    on its next read. Only for requests that have written nothing: this commits.
+    """
+
+    await db.commit()
+
+
 async def get_db() -> AsyncIterator[AsyncSession]:
     async with async_session_factory() as session:
         yield session

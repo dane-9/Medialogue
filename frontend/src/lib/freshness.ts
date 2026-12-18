@@ -25,16 +25,26 @@ export function lastChangeTime(): number {
  * Returns a runner: `run(fetch, apply)` fetches and applies, unless a newer
  * read has started meanwhile (it then owns the page), or a change was made
  * while this one was in flight (it reads again, so the change shows).
+ *
+ * With `view`, naming what is read, a read also counts while a newer one of the
+ * same view is under way. A page that polls needs it: when the server takes
+ * longer than the poll interval, the newest read would never be the one that
+ * ends.
  */
 export function useFreshLoad() {
   const sequence = useRef(0)
-  return useCallback(async <T,>(fetch: () => Promise<T>, apply: (value: T) => void): Promise<boolean> => {
+  const applied = useRef(0)
+  const newestView = useRef<string | undefined>(undefined)
+  return useCallback(async <T,>(fetch: () => Promise<T>, apply: (value: T) => void, view?: string): Promise<boolean> => {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const mine = ++sequence.current
       const before = changes
+      newestView.current = view
       const value = await fetch()
-      if (mine !== sequence.current) return false
-      if (before === changes) { apply(value); return true }
+      const newest = mine === sequence.current
+      if (!newest && (view === undefined || newestView.current !== view || mine < applied.current)) return false
+      if (before === changes) { applied.current = mine; apply(value); return true }
+      if (!newest) return false
     }
     return false
   }, [])

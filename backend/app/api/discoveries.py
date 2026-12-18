@@ -16,7 +16,7 @@ from sqlalchemy.orm import selectinload
 from app.api.dependencies import require_admin, require_csrf
 from app.api.tmdb import get_tmdb_client_factory
 from app.core.errors import AppError
-from app.db.session import get_db
+from app.db.session import get_db, release_connection
 from app.integrations.filesystem import DirectoryObservation
 from app.models.auth import AdminUser
 from app.models.domain import (
@@ -259,6 +259,7 @@ async def list_discoveries(
     _: AdminUser = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> Collection[MediaDiscoveryResponse]:
+    await release_connection(db)
     return await shared_result(
         ("new_media", state, media_type, page, page_size),
         db,

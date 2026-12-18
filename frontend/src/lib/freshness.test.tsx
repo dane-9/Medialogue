@@ -43,6 +43,35 @@ describe('useFreshLoad', () => {
   })
 })
 
+describe('useFreshLoad with a view', () => {
+  it('shows a slow read although the next poll of the same view has started, but never an older one after it', async () => {
+    const { result } = renderHook(() => useFreshLoad())
+    const applied: string[] = []
+    const reads = [deferred<string>(), deferred<string>(), deferred<string>()]
+    const done: Promise<boolean>[] = []
+    act(() => { reads.forEach((read) => { done.push(result.current(() => read.promise, (value) => { applied.push(value) }, 'shows')) }) })
+    await act(async () => { reads[1].resolve('second'); await done[1] })
+    await act(async () => { reads[0].resolve('first'); await done[0] })
+    await act(async () => { reads[2].resolve('third'); await done[2] })
+    expect(applied).toEqual(['second', 'third'])
+  })
+
+  it('drops a read of a view that is no longer open', async () => {
+    const { result } = renderHook(() => useFreshLoad())
+    const applied: string[] = []
+    const movies = deferred<string>()
+    const shows = deferred<string>()
+    let done!: Promise<boolean>[]
+    act(() => {
+      done = [result.current(() => movies.promise, (value) => { applied.push(value) }, 'movies'),
+        result.current(() => shows.promise, (value) => { applied.push(value) }, 'shows')]
+    })
+    await act(async () => { movies.resolve('movies'); await done[0] })
+    await act(async () => { shows.resolve('shows'); await done[1] })
+    expect(applied).toEqual(['shows'])
+  })
+})
+
 describe('cachedList', () => {
   it('is not shown once something was changed after it was loaded', async () => {
     clearListCache()

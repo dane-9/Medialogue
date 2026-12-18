@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import require_admin, require_csrf
 from app.core.errors import AppError
 from app.core.security import digest_token, new_token
-from app.db.session import get_db
+from app.db.session import get_db, release_connection
 from app.models.auth import AdminUser
 from app.models.domain import KodiDevice, utcnow
 from app.schemas.kodi import (
@@ -77,6 +77,7 @@ async def pair(payload: KodiPairRequest, db: AsyncSession = Depends(get_db)) -> 
 
 @router.get("/library", response_model=KodiLibraryResponse)
 async def kodi_library(request: Request, _: KodiDevice = Depends(require_kodi), db: AsyncSession = Depends(get_db)) -> Response:
+    await release_connection(db)
     library = await shared_result(("kodi",), db, build_kodi_library)
     etag = f'"{library["revision"]}"'
     # GZip marks a compressed answer's tag as weak; it is the same list.

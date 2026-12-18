@@ -19,7 +19,7 @@ from app.api import indexers as indexers_api
 from app.api.dependencies import require_admin, require_csrf
 from app.core.errors import AppError
 from app.core.integration_config import get_integration_config_store
-from app.db.session import get_db
+from app.db.session import get_db, release_connection
 from app.models.auth import AdminUser
 from app.models.domain import (
     AccessMode,
@@ -530,6 +530,7 @@ async def list_upgrade_candidates(
     _: AdminUser = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[UpgradeCandidateResponse]:
+    await release_connection(db)
     return await shared_result(
         ("upgrades", media_type, summary), db, lambda session: _list_upgrade_candidates(session, media_type, summary=summary)
     )
@@ -862,6 +863,7 @@ async def count_upgrade_candidates(
             )
         )
     ).tuples().all()
+    await release_connection(db)
     replacing = await _titles_in_replace_media(db) if pending else set()
     # A snoozed upgrade is a decision already made, for now.
     snoozed = set(await _active_snoozes(db)) if pending else set()

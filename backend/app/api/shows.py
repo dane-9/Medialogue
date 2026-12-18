@@ -19,7 +19,7 @@ from app.core.errors import AppError
 from app.core.integration_config import get_integration_config_store
 from app.core.problem_types import problem_description, problem_title
 from app.services.events import create_event
-from app.db.session import get_db
+from app.db.session import get_db, release_connection
 from app.models.auth import AdminUser
 from app.models.domain import AssociationType, Episode, EpisodeMediaMap, Event, MediaDirectory, MediaFile, PlexMatchState, PlexObservation, PresenceState, Problem, ProblemStatus, Season, Show, ShowRelease, ShowReleaseTorrent, StorageRoot, Torrent, TorrentClientObservation
 from app.schemas.common import LIBRARY_PAGE_LIMIT, Collection
@@ -502,6 +502,7 @@ async def list_shows(
     db: AsyncSession = Depends(get_db),
 ) -> Collection[ShowSummaryResponse]:
     key, build = show_list_result(library_id, query=query)
+    await release_connection(db)
     items = await shared_result(key, db, build)
     return _show_collection(items, page, page_size, state, sort)
 

@@ -33,6 +33,7 @@ from app.services.integration_state import ensure_configured_integration_states
 from app.services.qbittorrent import poll_due_download_clients
 from app.services.runtime_jobs import cancel_all_runtime_jobs
 from app.services.scheduler import ensure_default_schedules, run_scheduler_loop
+from app.services.shows import retire_empty_releases
 
 
 async def _qbittorrent_poll_loop(stop_event: asyncio.Event) -> None:
@@ -120,6 +121,7 @@ async def lifespan(_: FastAPI):
             await mark_running_jobs_interrupted(db)
             await ensure_configured_integration_states(db)
             await ensure_default_schedules(db)
+            await retire_empty_releases(db)
             await db.commit()
             library_rows = (await db.execute(select(Library.id, Library.kind).order_by(Library.sort_order))).all()
     except Exception:

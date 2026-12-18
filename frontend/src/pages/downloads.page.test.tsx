@@ -61,6 +61,27 @@ describe('Downloads page', () => {
     expect(screen.getByText('214 payloads')).toBeTruthy()
   })
 
+  it('never shows one client\'s answer under another, however late it comes', async () => {
+    api.downloadClients.mockResolvedValue([client, { ...client, id: 'client-2', name: 'Series', scope: 'shows' }])
+    const waiting: Record<string, (() => void)[]> = { 'client-1': [], 'client-2': [] }
+    const names: Record<string, string> = { 'client-1': 'A.Movie', 'client-2': 'A.Season' }
+    api.downloads.mockImplementation(({ clientId }: { clientId: string }) => new Promise((resolve) => {
+      waiting[clientId]?.push(() => resolve({ items: [download({ name: names[clientId], clientId })], total: 1, pages: 1, page: 1 }))
+    }))
+    api.downloadFacets.mockImplementation((clientId: string) => new Promise((resolve) => {
+      waiting[clientId]?.push(() => resolve({ counts: { all: clientId === 'client-1' ? 2410 : 1265 }, client_payloads: {}, categories: [], tags: [], trackers: [] }))
+    }))
+    renderPage(<DownloadsPage />, '/downloads')
+    fireEvent.click(await screen.findByText('Series'))
+    await waitFor(() => expect(waiting['client-2'].length).toBeGreaterThan(1))
+    await act(async () => { waiting['client-2'].forEach((answer) => answer()) })
+    await screen.findByText('A.Season')
+    await act(async () => { waiting['client-1'].forEach((answer) => answer()) })
+    expect(screen.queryByText('A.Movie')).toBeNull()
+    expect(screen.queryByText('2410')).toBeNull()
+    expect(screen.getAllByText('1265').length).toBeGreaterThan(0)
+  })
+
   it('patches progress from a live event without reloading the list', async () => {
     renderPage(<DownloadsPage />, '/downloads')
     await screen.findByText('42%')

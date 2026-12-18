@@ -12,7 +12,7 @@ from app.schemas.upgrades import MediaHistoryItem, UpgradeSearchResultResponse
 from app.services.media_history import finished_history, history_snapshot
 from app.api.dependencies import require_admin, require_csrf
 from app.core.errors import AppError
-from app.db.session import get_db
+from app.db.session import get_db, release_connection
 from app.models.auth import AdminUser
 from app.models.domain import Job, JobStatus, ReplacementReview, Torrent, UpgradeCandidate
 from app.schemas.jobs import JobAcceptedResponse
@@ -55,6 +55,7 @@ async def queue(_: AdminUser = Depends(require_admin), db: AsyncSession = Depend
     from app.core.integration_config import get_integration_config_store
 
     colors = {str(item.id): item.color for item in get_integration_config_store().list_indexers()}
+    await release_connection(db)
     items = [
         ReplacementItem.model_validate({
             **item,
@@ -73,6 +74,7 @@ async def queue(_: AdminUser = Depends(require_admin), db: AsyncSession = Depend
 async def count(_: AdminUser = Depends(require_admin), db: AsyncSession = Depends(get_db)) -> ReplacementCountResponse:
     """Items waiting on the user, for the sidebar badge."""
 
+    await release_connection(db)
     return ReplacementCountResponse(count=sum(
         1 for item in await replacement_queue(db, details=False) if item["needs_attention"]
     ))

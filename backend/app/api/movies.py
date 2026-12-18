@@ -18,7 +18,7 @@ from app.core.cooperate import pause_every
 from app.core.errors import AppError
 from app.core.integration_config import get_integration_config_store
 from app.core.problem_types import problem_description, problem_title
-from app.db.session import get_db
+from app.db.session import get_db, release_connection
 from app.models.auth import AdminUser, AuthSession
 from app.models.domain import (
     AssociationType,
@@ -102,6 +102,7 @@ async def list_movies(
         if page_size <= 250 and not state and sort in {"title", "-title"}:
             return await _movie_title_page(db, page=page, page_size=page_size, query=query, tag=tag,
                                            library_id=library_id, reverse=sort.startswith("-"))
+        await release_connection(db)
         items = await shared_result(key, db, build)
     return _movie_collection(items, page, page_size, state, sort)
 

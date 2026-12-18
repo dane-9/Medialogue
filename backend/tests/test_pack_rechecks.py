@@ -14,7 +14,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.db import session as db_session
 from app.integrations.qbittorrent import TorrentObservation
-from app.models.domain import AssociationType, Event, ParseEvidence, ShowRelease, ShowReleaseTorrent
+from app.models.domain import AssociationType, Event, ParseEvidence, ReleaseState, ShowRelease, ShowReleaseTorrent
 from tests.test_show_packs import (  # noqa: F401
     FakeQBitBehavior,
     client,
@@ -111,6 +111,40 @@ def test_checking_a_shared_season_pack_again_records_nothing_new(client, monkeyp
     assert totals() == settled
     show = detail(client)
     assert len({episode_by_number(show, number)["media"][0]["show_release_id"] for number in (1, 2, 3)}) == 1
+
+
+def test_a_season_pack_leaves_no_current_release_without_files(client, monkeypatch, tmp_path):  # noqa: F811
+    """Those were listed as seasons without a torrent in Replace Media and Backups."""
+
+    from app.services.backup_coverage import archive_coverage
+    from app.services.replacements import release_problems
+    from app.services.shows import retire_empty_releases
+
+    root = tmp_path / "shows"
+    pack = add_pack(root / "Dollface")
+    _headers, _configured, poll = setup(client, monkeypatch, root, [observed("a" * 40, pack)])
+    poll()
+
+    async def torrentless() -> tuple[int, int]:
+        async with db_session.async_session_factory() as db:
+            problems, _movies, _shows = await release_problems(db)
+            return len(problems), (await archive_coverage(db))["no_torrent"]
+
+    assert asyncio.run(torrentless()) == (0, 0)
+
+    # Left by an older version: put right when Medialogue starts.
+    async def old_leftover() -> int:
+        async with db_session.async_session_factory() as db:
+            for release in (await db.scalars(select(ShowRelease).where(ShowRelease.raw_release_name != PACK))).all():
+                release.release_state = ReleaseState.CURRENT
+            await db.flush()
+            before = len((await release_problems(db))[0])
+            assert await retire_empty_releases(db) == before
+            await db.commit()
+            return before
+
+    assert asyncio.run(old_leftover()) == 3
+    assert asyncio.run(torrentless()) == (0, 0)
 
 
 def test_an_unchanged_season_pack_is_not_gone_through_again(client, monkeypatch, tmp_path):  # noqa: F811

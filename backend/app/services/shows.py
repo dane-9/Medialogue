@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -245,6 +245,30 @@ def _release_matches_member_identity(
     if release_identity.episodes:
         return tuple(dict.fromkeys(release_identity.episodes)) == episode_numbers
     return True
+
+
+async def retire_empty_releases(db: AsyncSession, show_id: UUID | None = None) -> int:
+    """Take out of the library the releases whose files now belong to another release.
+
+    A scan records the files of a season one by one; when their season pack is
+    found later it takes the files over. What is left has no file, no folder
+    and no torrent, and would be reported as media without a torrent.
+    """
+
+    statement = (
+        update(ShowRelease)
+        .where(
+            ShowRelease.release_state == ReleaseState.CURRENT,
+            ~select(EpisodeMediaMap.id).where(EpisodeMediaMap.show_release_id == ShowRelease.id).exists(),
+            ~select(ShowReleaseTorrent.id).where(ShowReleaseTorrent.show_release_id == ShowRelease.id).exists(),
+            ~select(MediaDirectory.id).where(MediaDirectory.show_release_id == ShowRelease.id).exists(),
+        )
+        .values(release_state=ReleaseState.REMOVED)
+        .execution_options(synchronize_session="fetch")
+    )
+    if show_id is not None:
+        statement = statement.where(ShowRelease.show_id == show_id)
+    return int((await db.execute(statement)).rowcount or 0)
 
 
 async def _attach_torrent(
@@ -1307,6 +1331,9 @@ async def _reconcile_show_directory(
         )
         if release.release_state not in {ReleaseState.REPLACED, ReleaseState.REMOVED}:
             release.release_state = ReleaseState.CURRENT if existing else ReleaseState.MISSING
+
+    await db.flush()
+    await retire_empty_releases(db, show.id)
 
     for episode_id in touched_episode_ids:
         episode = await db.get(Episode, episode_id)

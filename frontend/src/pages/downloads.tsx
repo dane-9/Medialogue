@@ -381,6 +381,7 @@ export function DownloadsPage() {
   const activeFiltersRef = useRef<string[]>([])
   const sortRef = useRef<{ key: string; direction: 'asc' | 'desc' }>({ key: 'name', direction: 'asc' })
   const pageRef = useRef(1)
+  const shownClientRef = useRef('')
 
   // The view as last loaded, kept for this browser tab.
   const viewKey = () => `downloads:${activeClientRef.current}:${activeFiltersRef.current.join('|')}:${sortRef.current.key}:${sortRef.current.direction}:${pageRef.current}`
@@ -392,7 +393,7 @@ export function DownloadsPage() {
     if (showLoading) setLoading(true)
     const key = viewKey()
     try {
-      await fresh(() => downloadsApi.downloads({
+      const shown = await fresh(() => downloadsApi.downloads({
         clientId: activeClientRef.current,
         filters: activeFiltersRef.current,
         sort: sortRef.current.key,
@@ -412,10 +413,15 @@ export function DownloadsPage() {
           : currentGroups.some((group) => group.id === id)
       ))))
       setError('')
-      })
+      }, key)
+      // Otherwise another read owns the page, and it is still loading.
+      if (shown) setLoading(false)
     }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load downloads.') }
-    finally { setLoading(false) }
+    catch (reason) {
+      if (key !== viewKey()) return
+      setError(reason instanceof Error ? reason.message : 'Could not load downloads.')
+      setLoading(false)
+    }
   }
   useEffect(() => {
     void integrationsApi.downloadClients()
@@ -473,23 +479,32 @@ export function DownloadsPage() {
       setTotal(remembered.total)
       setPages(remembered.pages)
       setLoading(false)
+    } else if (shownClientRef.current !== activeClientId) {
+      // Never another client's rows under this one's name.
+      setItems([])
+      setTotal(0)
+      setPages(0)
+      setLoading(true)
     }
+    shownClientRef.current = activeClientId
     void load(false)
   }, [activeClientId, activeFilters.join('|'), sort.key, sort.direction, page])
+  const freshFacets = useFreshLoad()
   const refreshFacets = async () => {
     const key = `downloadFacets:${activeClientRef.current}`
     try {
-      const payload = await downloadsApi.downloadFacets(activeClientRef.current)
+      await freshFacets(() => downloadsApi.downloadFacets(activeClientRef.current), (payload) => {
       const next = { counts: payload.counts, clientPayloads: payload.client_payloads, categories: payload.categories, tags: payload.tags, trackers: payload.trackers }
       rememberList(key, [next])
       setFacets(next)
-    } catch { setFacets({ counts: {}, categories: [], tags: [], trackers: [] }) }
+      }, key)
+    } catch { if (key === `downloadFacets:${activeClientRef.current}`) setFacets({ counts: {}, categories: [], tags: [], trackers: [] }) }
   }
   refreshFacetsRef.current = refreshFacets
   // Counts follow the client and structural changes, not every row refresh.
   useLayoutEffect(() => {
     const remembered = cachedList<typeof facets>(`downloadFacets:${activeClientRef.current}`)?.[0]
-    if (remembered) setFacets(remembered)
+    setFacets((current) => remembered ?? { counts: {}, clientPayloads: current.clientPayloads, categories: [], tags: [], trackers: [] })
     void refreshFacets()
   }, [activeClientId])
   // A narrower filter can leave the current page past the end of the results.
