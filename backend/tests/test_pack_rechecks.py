@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.db import session as db_session
 from app.integrations.qbittorrent import TorrentObservation
-from app.models.domain import Event, ParseEvidence, ShowRelease
+from app.models.domain import AssociationType, Event, ParseEvidence, ShowRelease, ShowReleaseTorrent
 from tests.test_show_packs import (  # noqa: F401
     FakeQBitBehavior,
     client,
@@ -196,3 +197,48 @@ def test_a_scan_that_stays_locked_out_says_so_plainly(client, monkeypatch, tmp_p
     job = wait_job(client, response.json()["job_id"])
     assert job["status"] == "failed"
     assert "busy" in job["error"]["message"] and "SQL" not in job["error"]["message"]
+
+
+def named(info_hash: str, path: Path, name: str) -> TorrentObservation:
+    return replace(observed(info_hash, path), name=name)
+
+
+@pytest.mark.parametrize("folder", ["Dollface.S01-S02.1080p.BluRay.x264-GRP", "Dollface.2019.Complete.Series.1080p.BluRay.x264-GRP"])
+def test_a_torrent_of_several_seasons_belongs_to_each_of_them(client, monkeypatch, tmp_path, folder):  # noqa: F811
+    root = tmp_path / "shows"
+    for season in (1, 2):
+        (root / folder / f"Season {season}").mkdir(parents=True)
+        for number in (1, 2):
+            (root / folder / f"Season {season}" / f"Dollface.S0{season}E0{number}.1080p.BluRay.x264-GRP.mkv").write_bytes(b"x")
+    _headers, _configured, poll = setup(client, monkeypatch, root, [named("a" * 40, root / folder, folder)])
+    poll()
+    for season in detail(client)["seasons"]:
+        media = [item for episode in season["episodes"] for item in episode["media"]]
+        assert len(media) == 2
+        assert all(item["torrent_status"]["present_torrent_count"] == 1 for item in media)
+
+
+def test_episode_torrents_belong_to_files_a_scan_found_first(client, monkeypatch, tmp_path):  # noqa: F811
+    folder = tmp_path / "shows" / "Dollface (2019)"
+    folder.mkdir(parents=True)
+    files = [folder / f"Dollface.S01E0{number}.1080p.BluRay.x264-GRP.mkv" for number in (1, 2)]
+    for file in files:
+        file.write_bytes(b"x")
+    _headers, _configured, poll = setup(
+        client, monkeypatch, tmp_path / "shows", [named(str(index) * 40, file, file.stem) for index, file in enumerate(files)]
+    )
+    poll()
+    poll()
+    show = detail(client)
+    for number in (1, 2):
+        media = episode_by_number(show, number)["media"]
+        # Its own torrent only, not the one of the other episode.
+        assert [(item["torrent_status"]["torrent_count"], item["torrent_status"]["present_torrent_count"]) for item in media] == [(1, 1)]
+
+    async def waiting() -> int:
+        async with db_session.async_session_factory() as db:
+            return await db.scalar(select(func.count()).select_from(ShowReleaseTorrent).where(
+                ShowReleaseTorrent.association_type == AssociationType.INCOMING
+            ))
+
+    assert asyncio.run(waiting()) == 0

@@ -247,6 +247,45 @@ def _release_matches_member_identity(
     return True
 
 
+async def _attach_torrent(
+    db: AsyncSession, torrent: Torrent, release_ids: set[UUID], incoming_release: ShowRelease | None
+) -> None:
+    """Link a completed torrent to the releases its files belong to."""
+
+    links = {
+        link.show_release_id: link
+        for link in (await db.scalars(
+            select(ShowReleaseTorrent).where(ShowReleaseTorrent.torrent_id == torrent.id)
+        )).all()
+    }
+    for release_id in release_ids:
+        if release_id in links:
+            links[release_id].association_type = AssociationType.ATTACHED
+        else:
+            db.add(ShowReleaseTorrent(
+                show_release_id=release_id, torrent_id=torrent.id, association_type=AssociationType.ATTACHED,
+            ))
+    await db.flush()
+    if incoming_release is None or incoming_release.id in release_ids:
+        return
+    # The files already had a release, so the one expected for the download
+    # stays empty. One an upgrade waits for is left to the upgrade.
+    snapshot = incoming_release.parse_snapshot or {}
+    link = links.get(incoming_release.id)
+    if (
+        link is None
+        or link.association_type != AssociationType.INCOMING
+        or not snapshot.get("incoming")
+        or snapshot.get("replacement_of_release_ids")
+        or await db.scalar(
+            select(EpisodeMediaMap.id).where(EpisodeMediaMap.show_release_id == incoming_release.id).limit(1)
+        ) is not None
+    ):
+        return
+    link.association_type = AssociationType.HISTORICAL
+    incoming_release.release_state = ReleaseState.REMOVED
+
+
 async def _known_pack_release(
     db: AsyncSession,
     *,
@@ -978,6 +1017,7 @@ async def _reconcile_show_directory(
     observed_numbers: dict[int, set[int]] = {}
     touched_episode_ids: set[UUID] = set()
     touched_release_ids: set[UUID] = set()
+    file_release_ids: set[UUID] = set()
 
     threshold = max(1, root.missing_grace_checks or 2)
     now = utcnow()
@@ -1157,6 +1197,10 @@ async def _reconcile_show_directory(
                 else:
                     link.association_type = AssociationType.ATTACHED
         touched_release_ids.add(release.id)
+        if torrent is not None and torrent_member_paths and relative_path in torrent_member_paths and not container_mismatch:
+            # The file is this torrent's, also when a scan recorded it first or
+            # the torrent holds several seasons.
+            file_release_ids.add(release.id)
 
         observed_numbers.setdefault(season_number, set()).update(episode_numbers)
         unresolved_numbers: list[int] = []
@@ -1244,6 +1288,9 @@ async def _reconcile_show_directory(
             )
         if newly_mapped or not unresolved_numbers:
             mapped += 1
+
+    if torrent is not None and file_release_ids:
+        await _attach_torrent(db, torrent, file_release_ids, incoming_release)
 
     for release_id in touched_release_ids:
         release = await db.get(ShowRelease, release_id)
