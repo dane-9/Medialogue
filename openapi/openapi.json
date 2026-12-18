@@ -3106,6 +3106,16 @@
             "title": "Categories",
             "type": "array"
           },
+          "client_payloads": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Client Payloads",
+            "type": "object"
+          },
           "counts": {
             "additionalProperties": {
               "type": "integer"
@@ -3132,7 +3142,8 @@
           "counts",
           "categories",
           "tags",
-          "trackers"
+          "trackers",
+          "client_payloads"
         ],
         "title": "DownloadFacetsResponse",
         "type": "object"

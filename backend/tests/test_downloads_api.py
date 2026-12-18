@@ -1090,6 +1090,11 @@ def test_download_pages_are_stable_and_filters_match_exact_states_and_hosts(clie
     by_host = client.get(f"/api/v1/downloads?client_id={client_id}&filters=tracker:tracker.abc.org&page_size=50").json()
     facets = client.get(f"/api/v1/downloads/facets?client_id={client_id}").json()
     assert by_host["total"] == facets["counts"]["tracker:tracker.abc.org"] == 2
+    # Every client's payloads are counted, also while another one is selected.
+    listed = client.get(f"/api/v1/downloads?client_id={client_id}").json()["total"]
+    elsewhere = client.get(f"/api/v1/downloads/facets?client_id=00000000-0000-0000-0000-000000000001").json()
+    assert listed > 0 and elsewhere["counts"]["all"] == 0
+    assert elsewhere["client_payloads"] == facets["client_payloads"] == {str(client_id): listed}
 
     moving = client.get(f"/api/v1/downloads?client_id={client_id}&filters=moving&page_size=50").json()
     assert moving["total"] == facets["counts"]["moving"] == 1

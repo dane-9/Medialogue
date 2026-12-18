@@ -153,6 +153,8 @@ class DownloadFacetsResponse(BaseModel):
     categories: list[str]
     tags: list[str]
     trackers: list[str]
+    #: Payloads of every client, whichever one ``counts`` is about.
+    client_payloads: dict[UUID, int]
 
 
 class DownloadDeletePlanRequest(BaseModel):

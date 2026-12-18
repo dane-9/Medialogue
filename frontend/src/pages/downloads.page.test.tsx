@@ -53,6 +53,14 @@ describe('Downloads page', () => {
     expect(screen.getByText('42%')).toBeTruthy()
   })
 
+  it('counts the payloads of every client, not only the one shown', async () => {
+    api.downloadClients.mockResolvedValue([client, { ...client, id: 'client-2', name: 'Series', scope: 'shows' }])
+    api.downloadFacets.mockResolvedValue({ counts: { all: 60 }, client_payloads: { 'client-1': 60, 'client-2': 214 }, categories: [], tags: [], trackers: [] })
+    renderPage(<DownloadsPage />, '/downloads')
+    expect(await screen.findByText('60 payloads')).toBeTruthy()
+    expect(screen.getByText('214 payloads')).toBeTruthy()
+  })
+
   it('patches progress from a live event without reloading the list', async () => {
     renderPage(<DownloadsPage />, '/downloads')
     await screen.findByText('42%')

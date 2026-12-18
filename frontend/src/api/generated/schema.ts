@@ -4443,6 +4443,10 @@ export interface components {
         DownloadFacetsResponse: {
             /** Categories */
             categories: string[];
+            /** Client Payloads */
+            client_payloads: {
+                [key: string]: number;
+            };
             /** Counts */
             counts: {
                 [key: string]: number;

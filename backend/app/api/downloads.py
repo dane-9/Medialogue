@@ -1131,7 +1131,20 @@ async def download_facets(
     ):
         counts.setdefault(key, 0)
 
+    payloads = (
+        await db.execute(
+            select(
+                TorrentClientObservation.download_client_id,
+                func.count(func.distinct(_payload_group_expression())),
+            )
+            .join(Torrent, Torrent.id == TorrentClientObservation.torrent_id)
+            .where(TorrentClientObservation.is_present.is_(True), _non_historical_condition())
+            .group_by(TorrentClientObservation.download_client_id)
+        )
+    ).all()
+
     return DownloadFacetsResponse(
+        client_payloads={owner: count for owner, count in payloads},
         counts=dict(counts),
         categories=sorted(categories, key=str.casefold),
         tags=sorted(tag_names, key=str.casefold),

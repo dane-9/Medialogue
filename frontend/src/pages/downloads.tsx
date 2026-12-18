@@ -326,7 +326,7 @@ export function DownloadsPage() {
   const [total, setTotal] = useState(0)
   const [pages, setPages] = useState(0)
   const [page, setPage] = useState(1)
-  const [facets, setFacets] = useState<{ counts: Record<string, number>; categories: string[]; tags: string[]; trackers: string[] }>(
+  const [facets, setFacets] = useState<{ counts: Record<string, number>; clientPayloads?: Record<string, number>; categories: string[]; tags: string[]; trackers: string[] }>(
     { counts: {}, categories: [], tags: [], trackers: [] },
   )
   // Known at once on return, so the remembered rows of the right client show.
@@ -480,7 +480,7 @@ export function DownloadsPage() {
     const key = `downloadFacets:${activeClientRef.current}`
     try {
       const payload = await downloadsApi.downloadFacets(activeClientRef.current)
-      const next = { counts: payload.counts, categories: payload.categories, tags: payload.tags, trackers: payload.trackers }
+      const next = { counts: payload.counts, clientPayloads: payload.client_payloads, categories: payload.categories, tags: payload.tags, trackers: payload.trackers }
       rememberList(key, [next])
       setFacets(next)
     } catch { setFacets({ counts: {}, categories: [], tags: [], trackers: [] }) }
@@ -668,7 +668,8 @@ export function DownloadsPage() {
           <strong>{client.name}</strong>
         </span>
         <small>{(() => {
-          const count = downloadPayloadGroups(items.filter((item) => item.clientId === client.id)).length
+          if (!facets.clientPayloads) return '…'
+          const count = facets.clientPayloads[client.id] ?? 0
           return `${count} payload${count === 1 ? '' : 's'}`
         })()}</small>
       </button>)}
