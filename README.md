@@ -84,7 +84,7 @@ Downgrading is not supported. Restore the backup instead.
 
 ### Leftover season pack records
 
-Earlier versions recorded a season pack again each time they rechecked its torrent. After upgrading and letting Medialogue run for half an hour, list what is left over, then remove it:
+Earlier versions recorded a season pack again each time they rechecked its torrent, with an event and a copy of every file name. After upgrading and letting Medialogue run for half an hour, list what is left over, then remove it:
 
 ```sh
 docker exec -u appuser <container> python -m app.cleanup_pack_records            # only lists

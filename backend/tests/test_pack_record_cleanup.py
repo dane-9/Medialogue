@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -10,8 +11,9 @@ from sqlalchemy import func, select
 
 from app.db import session as db_session
 from app.models.domain import (
-    AssociationType, Base, Episode, EpisodeMediaMap, IdentityState, MediaDirectory, MediaFile, MediaRole, MediaType,
-    Problem, ReleaseScope, ReleaseState, Season, Severity, Show, ShowRelease, ShowReleaseTorrent, Torrent, UpgradeCandidate,
+    AssociationType, Base, Episode, EpisodeMediaMap, Event, IdentityState, MediaDirectory, MediaFile, MediaRole, MediaType,
+    ParseEvidence, Problem, ReleaseScope, ReleaseState, Season, Severity, Show, ShowRelease, ShowReleaseTorrent, SourceType,
+    Torrent, UpgradeCandidate,
 )
 from app.services import pack_record_cleanup
 from app.services.pack_record_cleanup import find_pack_leftovers, remove_pack_leftovers
@@ -156,6 +158,62 @@ def test_the_command_only_lists_unless_told_to_delete(database, capsys):
         assert await run(delete=True) == 0
         async with db_session.async_session_factory() as db:
             assert len(await names_left(db)) == 1
-        assert "Removed 1 records" in capsys.readouterr().out
+        assert "Removed 1 pack records" in capsys.readouterr().out
+
+    asyncio.run(scenario())
+
+
+def test_repeated_events_go_but_the_first_and_those_of_known_packs_stay(database, monkeypatch):
+    monkeypatch.setattr(pack_record_cleanup, "ROW_BATCH", 2)
+
+    async def scenario():
+        async with db_session.async_session_factory() as db:
+            made = await seed(db)
+            keep = await made["release"](made["a"])
+            minute = 0
+
+            def event(entity_id, *, torrent="a", episodes=10, kind="season_pack.mapped"):
+                nonlocal minute
+                minute += 1
+                row = Event(id=uuid.uuid4(), event_type=kind, entity_type="show_release", entity_id=entity_id, message="x",
+                            created_at=START + timedelta(minutes=minute),
+                            details={"show_id": "1", "season_number": 1, "episode_count": episodes, "torrent_id": torrent})
+                db.add(row)
+                return row.id
+
+            first = event(uuid.uuid4())
+            for _ in range(5):
+                event(uuid.uuid4())
+            stay = {first, event(keep.id), event(uuid.uuid4(), torrent="b"), event(uuid.uuid4(), episodes=11),
+                    event(uuid.uuid4(), torrent=None), event(uuid.uuid4(), torrent=None), event(uuid.uuid4(), kind="episode.present")}
+            await db.commit()
+        assert await pack_record_cleanup.remove_repeated_pack_events() == 5
+        async with db_session.async_session_factory() as db:
+            assert set((await db.scalars(select(Event.id))).all()) == stay
+
+    asyncio.run(scenario())
+
+
+def test_only_the_newest_copy_of_each_file_name_stays(database, monkeypatch):
+    monkeypatch.setattr(pack_record_cleanup, "ROW_BATCH", 3)
+
+    async def scenario():
+        async with db_session.async_session_factory() as db:
+            def copy(source, name, minute, kind=SourceType.FILENAME):
+                row = ParseEvidence(id=uuid.uuid4(), source_type=kind, source_id=source, raw_name=name, parse_snapshot={},
+                                    created_at=START + timedelta(minutes=minute))
+                db.add(row)
+                return row.id
+
+            one, two, folder = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+            stay = {copy(one, "A", 50), copy(one, "B", 1), copy(two, "A", 1),
+                    copy(folder, "F", 1, SourceType.DIRECTORY_NAME), copy(folder, "F", 2, SourceType.DIRECTORY_NAME)}
+            for minute in range(10):
+                copy(one, "A", minute)
+            await db.commit()
+            assert await pack_record_cleanup.count_name_copies(db) == 10
+        assert await pack_record_cleanup.remove_name_copies() == 10
+        async with db_session.async_session_factory() as db:
+            assert set((await db.scalars(select(ParseEvidence.id))).all()) == stay
 
     asyncio.run(scenario())

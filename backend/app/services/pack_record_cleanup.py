@@ -1,8 +1,9 @@
-"""Removes season pack records left behind by rechecks that recorded a known pack again.
+"""Removes what rechecks left behind when they recorded a known season pack again.
 
-Only database records go; media files and torrents are never touched. A record
-is a leftover when no file or folder belongs to it and another record of the
-same pack has the files and every torrent the leftover has.
+Only database records go; media files and torrents are never touched. A pack
+record is a leftover when no file or folder belongs to it and another record of the
+same pack has the files and every torrent the leftover has. Each recheck also
+wrote a "Mapped season pack" event and a copy of every file's parsed name.
 """
 
 from __future__ import annotations
@@ -12,22 +13,25 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session as db_session
 from app.models.domain import (
     AssociationType,
     EpisodeMediaMap,
+    Event,
     MediaDirectory,
     MediaFile,
     MediaType,
+    ParseEvidence,
     Problem,
     ReleaseScope,
     ReleaseState,
     Show,
     ShowRelease,
     ShowReleaseTorrent,
+    SourceType,
     UpgradeCandidate,
 )
 from app.services.jobs import with_lock_retries
@@ -37,6 +41,9 @@ from app.services.quality_profiles import evaluate_current_release_score, prefer
 #: saves never wait long.
 DELETE_BATCH = 40
 PAUSE_SECONDS = 0.3
+#: The same for events and name copies, which nothing refers to.
+ROW_BATCH = 2000
+ROW_PAUSE_SECONDS = 0.15
 
 
 @dataclass(slots=True)
@@ -184,4 +191,90 @@ async def remove_pack_leftovers() -> int:
         while removed := await with_lock_retries(lambda show_id=show_id: remove_some(show_id)):
             total += removed
             await asyncio.sleep(PAUSE_SECONDS)
+    return total
+
+
+async def find_repeated_pack_events(db: AsyncSession, gone: Iterable[UUID] = ()) -> list[UUID]:
+    """"Mapped season pack" events that say again what an earlier one said, of a record that is no more.
+
+    The first event of each pack and torrent stays, as does that of every
+    record still in the library. ``gone`` are records about to be removed.
+    """
+
+    known = set((await db.scalars(select(ShowRelease.id))).all()) - set(gone)
+    said: set[tuple] = set()
+    repeated: list[UUID] = []
+    for event_id, release_id, details in (await db.execute(
+        select(Event.id, Event.entity_id, Event.details)
+        .where(Event.event_type == "season_pack.mapped")
+        .order_by(Event.created_at, Event.id)
+    )).all():
+        details = details or {}
+        if not details.get("torrent_id"):
+            continue
+        what = tuple(details.get(key) for key in ("show_id", "season_number", "torrent_id", "episode_count"))
+        if what in said and release_id not in known:
+            repeated.append(event_id)
+        said.add(what)
+    return repeated
+
+
+async def remove_repeated_pack_events() -> int:
+    async with db_session.async_session_factory() as db:
+        return await _remove_rows(Event, await find_repeated_pack_events(db))
+
+
+_IS_FILE_NAME = ParseEvidence.source_type == SourceType.FILENAME
+
+
+async def _newest_name_copies(db: AsyncSession) -> set[UUID]:
+    # SQLite takes the other columns of a max() query from the row that has it.
+    return {
+        row_id
+        for row_id, _newest in (await db.execute(
+            select(ParseEvidence.id, func.max(ParseEvidence.created_at))
+            .where(_IS_FILE_NAME)
+            .group_by(ParseEvidence.source_id, ParseEvidence.raw_name)
+        )).all()
+    }
+
+
+async def count_name_copies(db: AsyncSession) -> int:
+    """How many parsed file names are stored more than once; the newest of each file's name stays."""
+
+    stored = await db.scalar(select(func.count()).select_from(ParseEvidence).where(_IS_FILE_NAME))
+    return int(stored or 0) - len(await _newest_name_copies(db))
+
+
+async def remove_name_copies() -> int:
+    """Remove the copies a stretch of the table at a time: there may be millions."""
+
+    rowid = literal_column("parse_evidence.rowid")
+    async with db_session.async_session_factory() as db:
+        last = int(await db.scalar(select(func.max(rowid)).select_from(ParseEvidence)) or 0)
+        keep = await _newest_name_copies(db)
+    removed = 0
+    for start in range(0, last + 1, ROW_BATCH):
+        async with db_session.async_session_factory() as db:
+            stored = (await db.scalars(
+                select(ParseEvidence.id).where(_IS_FILE_NAME, rowid >= start, rowid < min(start + ROW_BATCH, last + 1))
+            )).all()
+        removed += await _remove_rows(ParseEvidence, [row_id for row_id in stored if row_id not in keep])
+    return removed
+
+
+async def _remove_rows(model: type[Event] | type[ParseEvidence], ids: list[UUID]) -> int:
+    async def remove(batch: list[UUID]) -> int:
+        async with db_session.async_session_factory() as db:
+            result = await db.execute(
+                delete(model).where(model.id.in_(batch)), execution_options={"synchronize_session": False}
+            )
+            await db.commit()
+            return result.rowcount or 0
+
+    total = 0
+    for start in range(0, len(ids), ROW_BATCH):
+        batch = ids[start : start + ROW_BATCH]
+        total += await with_lock_retries(lambda batch=batch: remove(batch))
+        await asyncio.sleep(ROW_PAUSE_SECONDS)
     return total

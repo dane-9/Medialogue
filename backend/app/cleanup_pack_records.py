@@ -1,4 +1,4 @@
-"""Command: list, or with ``--delete`` remove, leftover season pack records.
+"""Command: list, or with ``--delete`` remove, what repeated season pack rechecks left behind.
 
     python -m app.cleanup_pack_records
     python -m app.cleanup_pack_records --delete
@@ -11,7 +11,14 @@ import asyncio
 from pathlib import Path
 
 from app.db import session as db_session
-from app.services.pack_record_cleanup import find_pack_leftovers, remove_pack_leftovers
+from app.services.pack_record_cleanup import (
+    count_name_copies,
+    find_pack_leftovers,
+    find_repeated_pack_events,
+    remove_name_copies,
+    remove_pack_leftovers,
+    remove_repeated_pack_events,
+)
 
 
 async def run(*, delete: bool) -> int:
@@ -22,16 +29,22 @@ async def run(*, delete: bool) -> int:
     try:
         async with db_session.async_session_factory() as db:
             found = await find_pack_leftovers(db)
+            events = len(await find_repeated_pack_events(db, [gone for item in found for gone in item.leftovers]))
+            names = await count_name_copies(db)
         total = sum(len(item.leftovers) for item in found)
         for item in sorted(found, key=lambda item: -len(item.leftovers)):
             print(f"{len(item.leftovers):6}  {item.title}")
         print(f"{total} leftover records of {len(found)} season packs in {database}.")
+        print(f"{events} repeated \"Mapped season pack\" events.")
+        print(f"{names} extra copies of parsed file names.")
         if not delete:
-            if total:
+            if total or events or names:
                 print("Nothing was changed. Make a backup, then run this again with --delete to remove them.")
             return 0
-        if total:
-            print(f"Removed {await remove_pack_leftovers()} records. Media files and torrents were not touched.")
+        print(f"Removed {await remove_pack_leftovers()} pack records.", flush=True)
+        print(f"Removed {await remove_repeated_pack_events()} events.", flush=True)
+        print(f"Removed {await remove_name_copies()} copies of file names.", flush=True)
+        print("Media files and torrents were not touched.")
         return 0
     finally:
         await db_session.engine.dispose()
