@@ -1,4 +1,4 @@
-import { mapEpisode, mapSeason, mapShow } from '../mappers/shows'
+import { mapSeason, mapShow } from '../mappers/shows'
 import { mapTMDBShowLookup } from '../mappers/metadata'
 import { LIBRARY_PAGE_SIZE, openApiClient, openApiData } from '../transport'
 
@@ -25,7 +25,6 @@ export const showsApi = {
   },
   updateShow: async (resourceId: string, payload: { monitored?: boolean; tmdb_episode_group_id?: string; expected_revision?: number }) => mapShow(await openApiData(openApiClient.PATCH('/api/v1/shows/{resource_id}', { params: { path: { resource_id: resourceId } }, body: payload }))),
   updateSeason: async (seasonId: string, payload: { monitored?: boolean; counted?: boolean; expected_revision?: number }) => mapSeason(await openApiData(openApiClient.PATCH('/api/v1/seasons/{season_id}', { params: { path: { season_id: seasonId } }, body: payload }))),
-  updateEpisode: async (episodeId: string, payload: { monitored?: boolean; expected_revision?: number }) => mapEpisode(await openApiData(openApiClient.PATCH('/api/v1/episodes/{episode_id}', { params: { path: { episode_id: episodeId } }, body: payload }))),
   correctEpisodeMapping: (mediaFileId: string, episodeIds: string[]) => openApiData(openApiClient.PUT('/api/v1/media-files/{media_file_id}/episode-mappings', { params: { path: { media_file_id: mediaFileId } }, body: { episode_ids: episodeIds } })),
   refreshShowMetadata: (resourceId: string) => openApiData(openApiClient.POST('/api/v1/shows/{resource_id}/metadata/refresh', { params: { path: { resource_id: resourceId } } })),
   recheckShowPlex: (resourceId: string) => openApiData(openApiClient.POST('/api/v1/shows/{resource_id}/actions/recheck-plex', { params: { path: { resource_id: resourceId } } })),

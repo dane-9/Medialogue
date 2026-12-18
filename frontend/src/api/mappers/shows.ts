@@ -40,7 +40,6 @@ export function mapEpisode(value: EpisodeDto): Episode {
     airDate: value.air_date ?? undefined,
     tmdbId: value.tmdb_id ?? undefined,
     tvdbId: value.tvdb_id ?? undefined,
-    monitored: value.monitored,
     status: statuses[value.presence_state],
     revision: value.revision,
     quality: value.quality ?? undefined,

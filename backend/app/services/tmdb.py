@@ -558,9 +558,6 @@ async def sync_show_metadata(
                     season_number=item.season_number,
                     episode_number=item.episode_number,
                     presence_state=PresenceState.MISSING,
-                    # A newly aired episode follows its season, so one the
-                    # user stopped monitoring stays that way.
-                    monitored=season.monitored and show.monitored,
                 )
                 db.add(episode)
             episode.season_id = season.id

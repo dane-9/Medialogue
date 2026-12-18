@@ -394,18 +394,19 @@ def test_show_root_scan_tracks_episode_presence_independently(client: TestClient
         assert missing_e1["presence_state"] == "missing"
         assert missing["state"] == "Missing"
 
-        episode_row = next(item for item in missing["seasons"][0]["episodes"] if item["episode_number"] == 2)
+        season_row = missing["seasons"][0]
+        assert "monitored" not in season_row["episodes"][0]
         updated = client.patch(
-            f"/api/v1/episodes/{episode_row['id']}",
+            f"/api/v1/seasons/{season_row['id']}",
             headers=headers,
-            json={"monitored": False, "expected_revision": episode_row["revision"]},
+            json={"monitored": False, "expected_revision": season_row["revision"]},
         )
         assert updated.status_code == 200, updated.text
         assert updated.json()["monitored"] is False
         stale = client.patch(
-            f"/api/v1/episodes/{episode_row['id']}",
+            f"/api/v1/seasons/{season_row['id']}",
             headers=headers,
-            json={"monitored": True, "expected_revision": episode_row["revision"]},
+            json={"monitored": True, "expected_revision": season_row["revision"]},
         )
         assert stale.status_code == 409
         assert stale.json()["error"]["code"] == "REVISION_CONFLICT"

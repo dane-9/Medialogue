@@ -301,12 +301,9 @@ def _season_airing_eligible(season: Season, episodes: list[Episode], *, today: d
         return False, "Specials are not eligible for season-pack upgrades."
     if expected <= 0 or len(episodes) < expected:
         return False, "Season episode metadata is incomplete."
-    monitored = [episode for episode in episodes if episode.monitored]
-    if not monitored:
-        return False, "The season has no monitored regular episodes."
-    if any(episode.air_date is None for episode in monitored):
-        return False, "At least one monitored episode has an unknown air date."
-    if any(episode.air_date and episode.air_date > today for episode in monitored):
+    if any(episode.air_date is None for episode in episodes):
+        return False, "At least one episode has an unknown air date."
+    if any(episode.air_date and episode.air_date > today for episode in episodes):
         return False, "The season is still airing."
     return True, None
 
@@ -1530,7 +1527,7 @@ async def manual_season_upgrade(db: AsyncSession, season: Season, result: Any) -
 
     The season-pack counterpart of ``manual_movie_upgrade``: the pick goes
     through the Upgrade Media pipeline, which checks the pack covers every
-    monitored episode before it removes the season's current releases. None
+    episode before it removes the season's current releases. None
     when the season has no current release, so there is nothing to replace.
     """
 

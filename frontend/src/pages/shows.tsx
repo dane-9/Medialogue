@@ -248,8 +248,8 @@ export function ShowDetailPage({ id }: { id: string }) {
     await load(false)
   }
   // Toggles show at once and are saved behind. They set a value rather than
-  // edit one, so no revision is sent: monitoring a season bumps every episode's
-  // revision, and a second click before the reload then failed as a conflict.
+  // edit one, so no revision is sent: a second click before the reload would
+  // fail as a conflict.
   const patchSeason = (seasonId: string, change: (season: Season) => Season) => setShow((current) => current?.seasonDetail
     ? { ...current, seasonDetail: current.seasonDetail.map((season) => season.id === seasonId ? change(season) : season) }
     : current)
@@ -259,7 +259,7 @@ export function ShowDetailPage({ id }: { id: string }) {
     await load(false)
   }
   const setSeasonMonitored = (season: Season, monitored: boolean) => saveToggle(
-    () => patchSeason(season.id, (item) => ({ ...item, monitored, episodes: item.episodes.map((episode) => ({ ...episode, monitored })) })),
+    () => patchSeason(season.id, (item) => ({ ...item, monitored })),
     () => showsApi.updateSeason(season.id, { monitored }),
     'Could not update season monitoring.',
   )
@@ -300,11 +300,6 @@ export function ShowDetailPage({ id }: { id: string }) {
     () => showsApi.updateSeason(season.id, { counted }),
     'Could not update season counting.',
   )
-  const setEpisodeMonitored = (episode: Episode, monitored: boolean) => saveToggle(
-    () => setShow((current) => current?.seasonDetail ? { ...current, seasonDetail: current.seasonDetail.map((season) => season.seasonNumber !== episode.seasonNumber ? season : { ...season, episodes: season.episodes.map((entry) => entry.id === episode.id ? { ...entry, monitored } : entry) }) } : current),
-    () => showsApi.updateEpisode(episode.id, { monitored }),
-    'Could not update episode monitoring.',
-  )
   const editMapping = (media: EpisodeMedia, season: Season) => { const selected = season.episodes.filter((episode) => media.mappedEpisodeNumbers.includes(episode.episodeNumber)).map((episode) => episode.id); setMappingEpisodeIds(selected); setMappingEditor({ media, season }) }
   const saveMapping = async () => { if (!mappingEditor || !mappingEpisodeIds.length) return; setBusy(true); try { await showsApi.correctEpisodeMapping(mappingEditor.media.mediaFileId, mappingEpisodeIds); setMessage('Episode mapping corrected. The media file and path were not changed.'); setMappingEditor(null); await load() } catch (reason) { setMessage(reason instanceof Error ? reason.message : 'Could not correct episode mapping.') } finally { setBusy(false) } }
   const seasons = show?.seasonDetail ?? []
@@ -320,6 +315,7 @@ export function ShowDetailPage({ id }: { id: string }) {
     : []
   const selectedDownloads = (show.incomingDownloads ?? []).filter((item) => item.seasonNumber === selectedSeason?.seasonNumber)
   const visibleEpisodes = selectedSeason?.episodes.filter((episode) => episodeFilter === 'all' || episodeFilter === 'missing' && episode.status !== 'Present' || episodeFilter === 'problems' && episode.media.filter((media) => media.exists).length > 1) ?? []
+  const showsPacks = visibleEpisodes.some((episode) => episode.media[0]?.releaseScope === 'season_pack')
   const missing = show.episodesMissing ?? Math.max(0, show.episodesTotal - show.episodesPresent)
   // Only states worth acting on: "Present" is the default for a show you are looking at.
   const heroStatus = needsAttention(show.status)
@@ -399,10 +395,8 @@ export function ShowDetailPage({ id }: { id: string }) {
           {selectedReleaseMedia.length > 0 && <div className="release-status-list">{selectedReleaseMedia.map((media) => <div className="release-evidence-row" key={media.showReleaseId}><div className="release-icon kind-show"><Icon name="tv-screen" size={16} /></div><div className="release-main"><strong>{media.releaseName ?? media.path}</strong><small>{media.releaseScope === 'season_pack' ? 'Season pack' : 'Episode release'}</small></div><div className="release-tags"><QbitStatusBadge status={media.torrentStatus} showState /></div></div>)}</div>}
           <div className="episode-table-wrap"><table className="data-table episode-table"><tbody>{visibleEpisodes.map((episode) => {
             const media = episode.media[0]
-            return <tr key={episode.id} className={episode.monitored || media?.releaseScope === 'season_pack' ? '' : 'episode-unmonitored'}>
-              <td className="episode-monitor-cell">{media?.releaseScope === 'season_pack'
-                ? <Tooltip content="From a season pack: monitored with the season."><span className="episode-pack-mark"><Icon name="archive" size={14} /></span></Tooltip>
-                : <MonitorMark monitored={episode.monitored} onToggle={(value) => void setEpisodeMonitored(episode, value)} />}</td>
+            return <tr key={episode.id}>
+              {showsPacks && <td className="episode-pack-cell">{media?.releaseScope === 'season_pack' && <Tooltip content="From a season pack."><span className="episode-pack-mark"><Icon name="archive" size={14} /></span></Tooltip>}</td>}
               <td><div className="episode-title-cell"><strong><span className="episode-code">E{String(episode.episodeNumber).padStart(2, '0')}</span>{episode.title || 'Untitled episode'}</strong>{episode.airDate && <small>{episode.airDate}</small>}</div></td>
               <td><div className="episode-media-cell">
                 {media ? <Tooltip content={media.path}><strong>{episode.quality || fileName(media.path)}</strong></Tooltip> : <span className="muted">—</span>}

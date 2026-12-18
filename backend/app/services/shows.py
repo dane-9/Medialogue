@@ -210,8 +210,6 @@ async def _ensure_episode_for_mapping(
         season_number=season.season_number,
         episode_number=episode_number,
         title=title_hint,
-        # Follows its season, as an episode from TMDB metadata does.
-        monitored=season.monitored and show.monitored,
         presence_state=PresenceState.MISSING,
         metadata_json={"provider": "local_observation"},
     )

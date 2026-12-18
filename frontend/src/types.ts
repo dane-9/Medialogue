@@ -303,7 +303,6 @@ export interface Episode {
   airDate?: string
   tmdbId?: number
   tvdbId?: number
-  monitored: boolean
   status: 'Present' | 'Missing'
   revision: number
   quality?: string

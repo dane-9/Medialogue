@@ -501,7 +501,7 @@ async def _validate_show_replacement(db: AsyncSession, row: UpgradeCandidate, in
     if row.season_id is None:
         return False, "The target season no longer exists."
     expected = set(
-        await db.scalars(select(Episode.id).where(Episode.season_id == row.season_id, Episode.monitored.is_(True)))
+        await db.scalars(select(Episode.id).where(Episode.season_id == row.season_id))
     )
     mapped = set(
         await db.scalars(
@@ -512,7 +512,7 @@ async def _validate_show_replacement(db: AsyncSession, row: UpgradeCandidate, in
     )
     missing = expected - mapped
     if missing:
-        return False, f"The replacement season pack is complete in qBittorrent but {len(missing)} monitored episode(s) were not validated on disk."
+        return False, f"The replacement season pack is complete in qBittorrent but {len(missing)} episode(s) were not validated on disk."
     return True, None
 
 

@@ -18,7 +18,7 @@ const media = (id: string) => ({
   mappedEpisodeNumbers: [1], manualMapping: false, torrentStatus: { state: 'tracked_backed_up', trackerState: 'healthy' },
 })
 const episode = (season: number, number: number, title: string, files: unknown[]) => ({
-  id: `e${season}-${number}`, seasonNumber: season, episodeNumber: number, title, airDate: '2022-09-21', monitored: true, revision: 1,
+  id: `e${season}-${number}`, seasonNumber: season, episodeNumber: number, title, airDate: '2022-09-21', revision: 1,
   status: files.length ? 'Present' : 'Missing', quality: files.length ? '2160p BluRay REMUX' : undefined, media: files,
 })
 const season = (number: number, episodes: { media: unknown[] }[]) => {
@@ -52,6 +52,7 @@ describe('Show page', () => {
     const { container } = renderPage(<ShowDetailPage id="andor" />)
     fireEvent.click(await screen.findByRole('tab', { name: /Season 1/ }))
     expect(screen.getAllByText(/^Plex /)).toHaveLength(1)
+    expect(container.querySelector('.episode-table .monitor-mark')).toBeNull()
     const bar = container.querySelector('.season-bar') as HTMLElement
     expect([...bar.querySelectorAll('button, input')].map((item) => item.textContent || 'Counted')).toEqual(['Search season', 'Counted', 'All', 'Missing', 'Problems'])
     fireEvent.click(within(bar).getByText('Problems'))

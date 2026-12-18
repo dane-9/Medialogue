@@ -29,7 +29,6 @@ from app.schemas.shows import (
     EpisodeMappingResponse,
     EpisodeMappingUpdate,
     EpisodeResponse,
-    EpisodeUpdate,
     SeasonResponse,
     SeasonUpdate,
     ShowCreate,
@@ -694,35 +693,10 @@ async def update_season(
         season.counted = payload.counted
     if payload.monitored is not None:
         season.monitored = payload.monitored
-        episodes = (await db.scalars(select(Episode).where(Episode.season_id == season.id))).all()
-        for episode in episodes:
-            episode.monitored = payload.monitored
-            episode.revision += 1
     season.revision += 1
     await db.commit()
     show = (await db.scalars(_show_query().where(Show.id == season.show_id))).unique().one()
     return next(item for item in await _season_responses(db, show) if item.id == season.id)
-
-
-@router.patch("/episodes/{episode_id}", response_model=EpisodeResponse)
-async def update_episode(
-    episode_id: UUID,
-    payload: EpisodeUpdate,
-    _: object = Depends(require_csrf),
-    db: AsyncSession = Depends(get_db),
-) -> EpisodeResponse:
-    episode = await db.get(Episode, episode_id)
-    if episode is None:
-        raise AppError("NOT_FOUND", "Episode was not found.", status_code=404)
-    if payload.expected_revision is not None and payload.expected_revision != episode.revision:
-        raise AppError("REVISION_CONFLICT", "Episode changed; refresh and try again.", status_code=409)
-    if payload.monitored is not None:
-        episode.monitored = payload.monitored
-    episode.revision += 1
-    await db.commit()
-    show = (await db.scalars(_show_query().where(Show.id == episode.show_id))).unique().one()
-    seasons = await _season_responses(db, show)
-    return next(item for season in seasons for item in season.episodes if item.id == episode.id)
 
 
 @router.put("/media-files/{media_file_id}/episode-mappings", response_model=EpisodeMappingResponse)
@@ -932,7 +906,6 @@ async def _season_responses(
                 air_date=episode.air_date,
                 tmdb_id=episode.tmdb_id,
                 tvdb_id=episode.tvdb_id,
-                monitored=episode.monitored,
                 presence_state=episode.presence_state.value,
                 revision=episode.revision,
                 quality=best_quality,

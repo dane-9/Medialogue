@@ -242,7 +242,7 @@ async def _replacement_cleanup_guard(db: AsyncSession, row: UpgradeCandidate) ->
             return ["Replacement season is no longer available."], []
         expected = set(
             await db.scalars(
-                select(Episode.id).where(Episode.season_id == row.season_id, Episode.monitored.is_(True))
+                select(Episode.id).where(Episode.season_id == row.season_id)
             )
         )
         rows = (
@@ -274,7 +274,7 @@ async def _replacement_cleanup_guard(db: AsyncSession, row: UpgradeCandidate) ->
         missing = expected - verified_episodes
         if missing:
             blocked.append(
-                f"Replacement season media is missing for {len(missing)} monitored episode(s)."
+                f"Replacement season media is missing for {len(missing)} episode(s)."
             )
 
     if not evidence and not blocked:

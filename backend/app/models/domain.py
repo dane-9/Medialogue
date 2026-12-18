@@ -392,6 +392,7 @@ class Episode(Base):
     air_date: Mapped[date | None] = mapped_column(Date)
     tmdb_id: Mapped[int | None] = mapped_column()
     tvdb_id: Mapped[int | None] = mapped_column()
+    #: No longer read: monitoring is set on the season and the show.
     monitored: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     presence_state: Mapped[PresenceState] = mapped_column(SAEnum(PresenceState, native_enum=False), default=PresenceState.MISSING, nullable=False)
     metadata_json: Mapped[dict[str, Any]] = mapped_column("metadata", JSONType, default=dict, nullable=False)

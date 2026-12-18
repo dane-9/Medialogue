@@ -38,11 +38,6 @@ class SeasonUpdate(BaseModel):
     expected_revision: int | None = None
 
 
-class EpisodeUpdate(BaseModel):
-    monitored: bool | None = None
-    expected_revision: int | None = None
-
-
 class TMDBShowLookupResponse(BaseModel):
     tmdb_id: int
     title: str
@@ -94,7 +89,6 @@ class EpisodeResponse(BaseModel):
     air_date: date | None = None
     tmdb_id: int | None = None
     tvdb_id: int | None = None
-    monitored: bool
     presence_state: PresenceState
     revision: int
     quality: str | None = None

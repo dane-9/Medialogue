@@ -1061,23 +1061,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/episodes/{episode_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Update Episode */
-        patch: operations["update_episode_api_v1_episodes__episode_id__patch"];
-        trace?: never;
-    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -4727,8 +4710,6 @@ export interface components {
             id: string;
             /** Media */
             media?: components["schemas"]["EpisodeMediaResponse"][];
-            /** Monitored */
-            monitored: boolean;
             presence_state: components["schemas"]["PresenceState"];
             /** Quality */
             quality?: string | null;
@@ -4742,13 +4723,6 @@ export interface components {
             tmdb_id?: number | null;
             /** Tvdb Id */
             tvdb_id?: number | null;
-        };
-        /** EpisodeUpdate */
-        EpisodeUpdate: {
-            /** Expected Revision */
-            expected_revision?: number | null;
-            /** Monitored */
-            monitored?: boolean | null;
         };
         /** EventResponse */
         EventResponse: {
@@ -10735,41 +10709,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DownloadLiveResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_episode_api_v1_episodes__episode_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                episode_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EpisodeUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EpisodeResponse"];
                 };
             };
             /** @description Validation Error */

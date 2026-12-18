@@ -739,7 +739,7 @@ button.monitor-mark:disabled { cursor: not-allowed; opacity: .6; }
 .episode-table { min-width: 720px; }
 .episode-table td { vertical-align: middle; }
 /* Show page: seasons as tabs over a full-width episode list, one control bar
-   per season, and episode rows with a monitor tick and a map button. */
+   per season, and episode rows with a map button. */
 .season-tabs { display: flex; gap: var(--s1); overflow-x: auto; padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
 .season-tab {
   display: inline-flex; flex: none; align-items: center; height: 30px; padding-left: var(--s2);
@@ -765,9 +765,8 @@ button.monitor-mark:disabled { cursor: not-allowed; opacity: .6; }
 .season-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
 .season-bar > .button:first-child { margin-right: auto; }
 .season-panel .release-status-list { padding: var(--s3) var(--s4) 0; }
-.episode-monitor-cell, .episode-map-cell { width: 1%; white-space: nowrap; }
+.episode-pack-cell, .episode-map-cell { width: 1%; white-space: nowrap; }
 .episode-code { margin-right: var(--s2); color: var(--faint); font-family: var(--mono); font-weight: 500; }
-.episode-unmonitored td:not(.episode-monitor-cell) { opacity: .55; }
 .detail-factlink { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; color: var(--muted); background: none; font: inherit; cursor: pointer; }
 .detail-factlink:hover { color: var(--text); }
 .show-history { max-height: 60vh; overflow-y: auto; }

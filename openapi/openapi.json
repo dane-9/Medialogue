@@ -4007,10 +4007,6 @@
             "title": "Media",
             "type": "array"
           },
-          "monitored": {
-            "title": "Monitored",
-            "type": "boolean"
-          },
           "presence_state": {
             "$ref": "#/components/schemas/PresenceState"
           },
@@ -4071,39 +4067,10 @@
           "id",
           "season_number",
           "episode_number",
-          "monitored",
           "presence_state",
           "revision"
         ],
         "title": "EpisodeResponse",
-        "type": "object"
-      },
-      "EpisodeUpdate": {
-        "properties": {
-          "expected_revision": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expected Revision"
-          },
-          "monitored": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Monitored"
-          }
-        },
-        "title": "EpisodeUpdate",
         "type": "object"
       },
       "EventResponse": {
@@ -18810,59 +18777,6 @@
         "summary": "Live Download",
         "tags": [
           "downloads"
-        ]
-      }
-    },
-    "/api/v1/episodes/{episode_id}": {
-      "patch": {
-        "operationId": "update_episode_api_v1_episodes__episode_id__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "episode_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Episode Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EpisodeUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EpisodeResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Episode",
-        "tags": [
-          "shows"
         ]
       }
     },
