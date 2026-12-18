@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -52,7 +52,7 @@ from app.services.quality_profiles import evaluate_current_release_score, prefer
 from app.services.reconciliation import open_problem, resolve_problem
 from app.services.title_blocklist import blocked_title, ensure_title_allowed
 from app.services.episode_ordering import auto_select_episode_ordering
-from app.services.tmdb import TMDBUnavailable, resolve_show_identity_detailed, sync_show_metadata
+from app.services.tmdb import TMDBUnavailable, fetch_show_metadata, resolve_show_identity_detailed, sync_show_metadata
 
 
 logger = logging.getLogger(__name__)
@@ -120,29 +120,28 @@ async def add_show_from_tmdb(
     if existing is not None:
         return existing
     await ensure_title_allowed(db, MediaType.SHOWS, tmdb_id)
-    # Create a provisional row so the metadata sync can populate all fields in
-    # one place. If TMDB cannot return details, abort rather than inventing a
-    # title for a logical Show.
+    # Everything is read from TMDB (one request per season) before the first
+    # write: a flush takes SQLite's only write lock, and holding it through
+    # those requests stopped every other save in the app. If TMDB cannot return
+    # details, abort rather than inventing a title for a logical Show.
+    metadata = await fetch_show_metadata(db, tmdb_id, client_factory=client_factory)
+    if metadata is None:
+        raise RuntimeError("TMDB did not return show metadata")
+    # Another worker may have added it during those requests.
+    existing = await db.scalar(select(Show).where(Show.tmdb_id == tmdb_id))
+    if existing is not None:
+        return existing
     show = Show(
         library_id=library_id,
-        title=f"TMDB {tmdb_id}",
-        year=None,
+        title=metadata.details.title,
+        year=metadata.details.year,
         tmdb_id=tmdb_id,
         monitored=monitored,
         identity_state=IdentityState.MATCHED,
     )
     db.add(show)
     await db.flush()
-    try:
-        result = await sync_show_metadata(db, show, client_factory=client_factory)
-    except Exception:
-        await db.delete(show)
-        await db.flush()
-        raise
-    if result["seasons"] == 0 and show.title == f"TMDB {tmdb_id}":
-        await db.delete(show)
-        await db.flush()
-        raise RuntimeError("TMDB did not return show metadata")
+    await sync_show_metadata(db, show, metadata=metadata)
     await create_event(
         db,
         "show.added",
@@ -635,7 +634,10 @@ async def _reconcile_show_directory(
         directory.storage_root_id = root.id
     created_directory = directory is None
     if directory is None:
+        # Its id is set here rather than by a flush, so nothing is written (and
+        # no write lock taken) before the TMDB lookups that may follow.
         directory = MediaDirectory(
+            id=uuid4(),
             storage_root_id=root.id,
             reported_path=observation.path,
             resolved_path=observation.path,
@@ -644,7 +646,6 @@ async def _reconcile_show_directory(
             files=[],
         )
         db.add(directory)
-        await db.flush()
     directory.exists = True
     directory.last_seen_at = utcnow()
     directory.last_exists_check_at = utcnow()
@@ -663,7 +664,8 @@ async def _reconcile_show_directory(
                 break
 
     if show is None and title:
-        show = await _find_show_by_identity(db, title, year)
+        with db.no_autoflush:
+            show = await _find_show_by_identity(db, title, year)
 
     if show is None and root.discovery_mode == DiscoveryMode.REVIEW:
         _sync_discovery_files(directory, observation)
@@ -679,7 +681,8 @@ async def _reconcile_show_directory(
         return "review" if discovery.new_media_state == NewMediaState.PENDING else "matched"
 
     if show is None:
-        tmdb_resolution = await resolve_show_identity_detailed(db, title, year)
+        with db.no_autoflush:
+            tmdb_resolution = await resolve_show_identity_detailed(db, title, year)
         match, reason = tmdb_resolution.match, tmdb_resolution.reason
         if match is None:
             if reason in {"not_configured", "unavailable"}:
@@ -698,13 +701,19 @@ async def _reconcile_show_directory(
                 identity_resolution=tmdb_resolution,
             )
             return "review"
-        show = await db.scalar(select(Show).where(Show.tmdb_id == match.tmdb_id))
-        if show is None and await blocked_title(db, MediaType.SHOWS, match.tmdb_id) is not None:
-            # A blocklisted show is never added; its folder is passed over.
-            if created_directory:
-                await db.delete(directory)
-                await db.flush()
-            return "ignored"
+        with db.no_autoflush:
+            show = await db.scalar(select(Show).where(Show.tmdb_id == match.tmdb_id))
+            if show is None and await blocked_title(db, MediaType.SHOWS, match.tmdb_id) is not None:
+                # A blocklisted show is never added; its folder is passed over.
+                # Nothing has been written for it yet, so it is simply let go.
+                if created_directory:
+                    db.expunge(directory)
+                return "ignored"
+            metadata = None
+            if show is None:
+                metadata = await fetch_show_metadata(db, match.tmdb_id)
+                # Another worker may have added it during those requests.
+                show = await db.scalar(select(Show).where(Show.tmdb_id == match.tmdb_id))
         if show is None:
             show = Show(
                 library_id=await directory_library_id(db, directory),
@@ -720,7 +729,8 @@ async def _reconcile_show_directory(
             )
             db.add(show)
             await db.flush()
-            await sync_show_metadata(db, show)
+            if metadata is not None:
+                await sync_show_metadata(db, show, metadata=metadata)
             await create_event(
                 db,
                 "show.discovered",
@@ -729,6 +739,7 @@ async def _reconcile_show_directory(
                 message=f"Discovered {show.title} from the configured Show root.",
                 details={"tmdb_id": show.tmdb_id, "path": observation.path},
             )
+    await db.flush()
     await note_title_in_other_library(db, show, directory)
     parsed_by_path: dict[str, Any] = {
         relative_path: parse_release(Path(relative_path).stem)

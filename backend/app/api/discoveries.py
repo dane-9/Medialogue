@@ -466,6 +466,7 @@ async def _approve_one(db: AsyncSession, discovery: MediaDiscovery, client_facto
 
     observation = _directory_observation(directory)
     if discovery.media_type == MediaType.MOVIES:
+        await prefetch_plex_snapshot(db)
         media = await db.scalar(select(Movie).where(Movie.tmdb_id == discovery.selected_tmdb_id))
         if media is None:
             configuration = await get_tmdb_configuration(db)
@@ -681,8 +682,6 @@ async def _apply_bulk(
     ids: list[UUID],
     action: str,
     client_factory,
-    *,
-    prefetch: bool = True,
 ) -> tuple[list[UUID], list[MediaDiscoveryBulkFailure]]:
     """Approve, ignore or restore these discoveries, each committed on its own."""
 
@@ -691,8 +690,6 @@ async def _apply_bulk(
     unavailable: set[UUID] = set()
     batch_collision_ids: set[UUID] = set()
     if action == "approve":
-        if prefetch:
-            await prefetch_plex_snapshot(db)
         loaded: list[MediaDiscovery] = []
         for discovery_id in ids:
             try:
@@ -806,7 +803,6 @@ async def run_add_job(job_id: UUID, ids: list[UUID]) -> None:
             return
         await update_job(db, job, status=JobStatus.RUNNING)
         await db.commit()
-        await prefetch_plex_snapshot(db)
         added = failed = 0
         failures: list[str] = []
         try:
@@ -815,7 +811,7 @@ async def run_add_job(job_id: UUID, ids: list[UUID]) -> None:
                 if job.status == JobStatus.CANCELLED:
                     return
                 chunk = ids[start : start + ADD_JOB_CHUNK]
-                succeeded, chunk_failures = await _apply_bulk(db, chunk, "approve", get_tmdb_client_factory(), prefetch=False)
+                succeeded, chunk_failures = await _apply_bulk(db, chunk, "approve", get_tmdb_client_factory())
                 added += len(succeeded)
                 failed += len(chunk_failures)
                 failures = (failures + [item.message for item in chunk_failures])[-ADD_JOB_FAILURES_KEPT:]

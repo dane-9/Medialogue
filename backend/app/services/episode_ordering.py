@@ -110,6 +110,11 @@ async def auto_select_episode_ordering(
     configuration = await get_tmdb_configuration(db)
     if configuration is None or not configuration.enabled or not configuration.api_key:
         return None
+    # The files were just mapped, so this transaction holds SQLite's only write
+    # lock. Save them before asking TMDB, or every other save waits for it. A
+    # SAVEPOINT belongs to a caller that may still roll it back: leave that be.
+    if not db.in_nested_transaction():
+        await db.commit()
     client = (client_factory or tmdb_service.TMDBClient)(configuration.api_key)
     try:
         details = await client.get_show(show.tmdb_id)

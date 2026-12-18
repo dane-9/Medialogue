@@ -738,6 +738,24 @@ async def _poll_download_client(
             added_before = added
             queued_handoff: UUID | None = None
             completed_before = completed
+            # Asked of qBittorrent before this torrent's transaction takes the
+            # write lock: every other save would wait for the answer.
+            recovery_snapshot = None
+            detail_error: Exception | None = None
+            known_torrent = prior_torrent_by_id.get(prior.torrent_id) if prior is not None else None
+            wants_detail = not observed.checking and (
+                info_hash in detail_due
+                or known_torrent is None
+                or not torrent_archive_complete(known_torrent)
+                or str(client.id) not in (read_manifest(known_torrent).get("client_recovery") or {})
+            )
+            if wants_detail:
+                try:
+                    if detail_adapter is None:
+                        detail_adapter = client_factory(client.url, client.username or "", client.password or "")
+                    recovery_snapshot = await detail_adapter.get_torrent_recovery_snapshot(info_hash)
+                except Exception as exc:
+                    detail_error = exc
             # _PER_TORRENT_TRANSACTIONS: save the fast-path updates queued so far
             # before this torrent's SAVEPOINT. SQLite's driver only begins a
             # transaction for a write, so the SAVEPOINT then starts (and its
@@ -928,17 +946,12 @@ async def _poll_download_client(
                     if observed.checking:
                         continue
 
-                    recovery_snapshot = None
                     tracker_snapshots: tuple[TorrentTrackerSnapshot, ...] = ()
                     tracker_details_collected = False
-                    needs_archive = not torrent_archive_complete(torrent) or str(client.id) not in (read_manifest(torrent).get("client_recovery") or {})
-                    if needs_archive or info_hash in detail_due:
+                    if wants_detail:
                         try:
-                            if detail_adapter is None:
-                                detail_adapter = client_factory(
-                                    client.url, client.username or "", client.password or ""
-                                )
-                            recovery_snapshot = await detail_adapter.get_torrent_recovery_snapshot(info_hash)
+                            if detail_error is not None:
+                                raise detail_error
                             tracker_snapshots = _snapshot_trackers(recovery_snapshot)
                             tracker_details_collected = True
                             torrent.metadata_json = {

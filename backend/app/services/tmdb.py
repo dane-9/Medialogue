@@ -391,172 +391,204 @@ async def get_show_details(
         await client.close()
 
 
-async def sync_show_metadata(
-    db: AsyncSession,
-    show: Show,
-    *,
-    client_factory: TMDBClientFactory | None = None,
-) -> dict[str, int]:
-    """Refresh show/season/episode metadata without changing media presence.
+@dataclass(frozen=True, slots=True)
+class ShowMetadata:
+    """Everything TMDB says about one show, read before anything is written."""
 
-    TMDB remains the primary metadata provider.  The TVDB identifier is stored
-    from TMDB's external-IDs response as supporting identity evidence; it is
-    never used as the primary application resource ID.
+    details: TMDBShowDetails
+    season_plan: tuple[TMDBSeasonMetadata, ...]
+    episodes: dict[int, list[TMDBEpisodeMetadata]]
+
+
+async def fetch_show_metadata(
+    db: AsyncSession,
+    tmdb_id: int,
+    *,
+    episode_group_id: str | None = None,
+    client_factory: TMDBClientFactory | None = None,
+) -> ShowMetadata | None:
+    """Read a show, its seasons and their episodes; None when TMDB is not set up.
+
+    One request per season, so seconds for a long show. Call it with nothing
+    flushed: a flush takes SQLite's only write lock, and every other save in
+    the app would then wait for all of these requests.
     """
 
-    if show.tmdb_id is None:
-        return {"seasons": 0, "episodes": 0}
     configuration = await get_tmdb_configuration(db)
     if configuration is None or not configuration.enabled or not configuration.api_key:
-        return {"seasons": 0, "episodes": 0}
-    factory = client_factory or TMDBClient
-    client = factory(configuration.api_key)
+        return None
+    client = (client_factory or TMDBClient)(configuration.api_key)
     configuration.last_checked_at = utcnow()
     try:
-        details = await client.get_show(show.tmdb_id)
-        show.title = details.title
-        show.year = details.year
-        show.overview = details.overview
-        show.poster_ref = details.poster_path
-        show.original_language = details.original_language
-        show.tvdb_id = details.tvdb_id
-        show.metadata_refreshed_at = utcnow()
-
-        grouped: dict[int, tuple[str | None, tuple[TMDBEpisodeMetadata, ...]]] | None = None
+        details = await client.get_show(tmdb_id)
         season_plan = list(details.seasons)
-        if show.tmdb_episode_group_id:
-            group = await client.get_episode_group(show.tmdb_episode_group_id)
+        grouped: dict[int, tuple[TMDBEpisodeMetadata, ...]] | None = None
+        if episode_group_id:
+            group = await client.get_episode_group(episode_group_id)
             if not group.seasons:
                 raise ValueError("The selected episode ordering contains no seasons")
-            if group.seasons:
-                grouped = {number: (title, episodes) for number, title, episodes in group.seasons}
-                season_plan = [
-                    TMDBSeasonMetadata(
-                        season_number=number,
-                        title=title,
-                        episode_count=len(episodes),
-                        air_date=next((item.air_date for item in episodes if item.air_date), None),
-                        poster_path=None,
-                    )
-                    for number, title, episodes in group.seasons
-                ]
-
-        # Fetch the entire plan before renumbering. A failed season/group read
-        # must never leave temporary negative episode numbers in the database.
-        metadata_by_season = {
+            grouped = {number: episodes for number, _title, episodes in group.seasons}
+            season_plan = [
+                TMDBSeasonMetadata(
+                    season_number=number,
+                    title=title,
+                    episode_count=len(episodes),
+                    air_date=next((item.air_date for item in episodes if item.air_date), None),
+                    poster_path=None,
+                )
+                for number, title, episodes in group.seasons
+            ]
+        episodes_by_season = {
             season.season_number: (
-                list(grouped[season.season_number][1]) if grouped is not None
-                else await client.get_season(show.tmdb_id, season.season_number)
+                list(grouped[season.season_number]) if grouped is not None
+                else list(await client.get_season(tmdb_id, season.season_number))
             )
             for season in season_plan
         }
-
-        # Renumbering in place would trip uq_episodes_show_season_number the
-        # moment an episode takes a slot another one still holds. Park every
-        # existing episode on a negative number first; the mapping is injective,
-        # so the parked values cannot collide either. Final numbers are written
-        # below. This runs in both directions, because switching back to the
-        # default structure renumbers just as much as switching away from it.
-        existing = (await db.scalars(select(Episode).where(Episode.show_id == show.id))).all()
-        by_tmdb = {episode.tmdb_id: episode for episode in existing if episode.tmdb_id is not None}
-        by_slot = {(episode.season_number, episode.episode_number): episode for episode in existing}
-        assignments = {}
-        for items in metadata_by_season.values():
-            for item in items:
-                episode = by_tmdb.get(item.tmdb_id) if item.tmdb_id is not None else None
-                if episode is None:
-                    placeholder = by_slot.get((item.season_number, item.episode_number))
-                    if placeholder is not None and (placeholder.tmdb_id is None or item.tmdb_id is None):
-                        episode = placeholder
-                assignments[(item.season_number, item.episode_number)] = episode
-        # Episodes absent from the response retain their original numbers.
-        moving = {episode.id: episode for episode in assignments.values() if episode is not None}
-        for episode in moving.values():
-            episode.season_number = -1000 - abs(episode.season_number)
-            episode.episode_number = -abs(episode.episode_number)
-        if existing:
-            await db.flush()
-
-        season_count = episode_count = 0
-        for season_meta in season_plan:
-            season = await db.scalar(
-                select(Season).where(Season.show_id == show.id, Season.season_number == season_meta.season_number)
-            )
-            if season is None:
-                counted = season_meta.season_number != 0 or get_integration_config_store().get_count_specials()
-                season = Season(
-                    show_id=show.id,
-                    season_number=season_meta.season_number,
-                    title=season_meta.title,
-                    counted=counted,
-                    # A new season follows the show: one not monitored gains none.
-                    monitored=show.monitored,
-                    metadata_json={},
-                )
-                db.add(season)
-                await db.flush()
-            else:
-                season.title = season_meta.title
-            season.metadata_json = {
-                **dict(season.metadata_json or {}),
-                "episode_count": season_meta.episode_count,
-                "air_date": season_meta.air_date.isoformat() if season_meta.air_date else None,
-                "poster_path": season_meta.poster_path,
-                "provider": "tmdb",
-            }
-            season_count += 1
-            episode_metadata = metadata_by_season[season_meta.season_number]
-            for item in episode_metadata:
-                episode = assignments[(item.season_number, item.episode_number)]
-                if episode is None:
-                    episode = Episode(
-                        show_id=show.id,
-                        season_id=season.id,
-                        season_number=item.season_number,
-                        episode_number=item.episode_number,
-                        presence_state=PresenceState.MISSING,
-                        # A newly aired episode follows its season, so one the
-                        # user stopped monitoring stays that way.
-                        monitored=season.monitored and show.monitored,
-                    )
-                    db.add(episode)
-                episode.season_id = season.id
-                episode.season_number = item.season_number
-                episode.episode_number = item.episode_number
-                episode.title = item.title
-                episode.air_date = item.air_date
-                episode.tmdb_id = item.tmdb_id
-                episode.metadata_json = {
-                    **dict(episode.metadata_json or {}),
-                    "overview": item.overview,
-                    "provider": "tmdb",
-                }
-                episode_count += 1
-        # An ordering with fewer seasons leaves the surplus behind, in either
-        # direction. Drop the ones nothing landed in; a season still holding
-        # episodes is never touched, so no mapped media can be lost here.
-        planned = {season_meta.season_number for season_meta in season_plan}
-        for season in (await db.scalars(select(Season).where(Season.show_id == show.id))).all():
-            if season.season_number in planned:
-                continue
-            remaining = await db.scalar(
-                select(func.count()).select_from(Episode).where(Episode.season_id == season.id)
-            )
-            if not remaining:
-                await db.delete(season)
-        await db.flush()
-
         configuration.health = "healthy"
         configuration.last_success_at = utcnow()
         configuration.last_error = None
-        await db.flush()
-        return {"seasons": season_count, "episodes": episode_count}
+        return ShowMetadata(details, tuple(season_plan), episodes_by_season)
     except Exception as exc:
         configuration.health = "unavailable"
         configuration.last_error = str(exc)
         raise
     finally:
         await client.close()
+
+
+async def sync_show_metadata(
+    db: AsyncSession,
+    show: Show,
+    *,
+    client_factory: TMDBClientFactory | None = None,
+    metadata: ShowMetadata | None = None,
+) -> dict[str, int]:
+    """Refresh show/season/episode metadata without changing media presence.
+
+    TMDB remains the primary metadata provider.  The TVDB identifier is stored
+    from TMDB's external-IDs response as supporting identity evidence; it is
+    never used as the primary application resource ID.
+
+    ``metadata`` is what fetch_show_metadata already read. A caller that has
+    flushed anything must fetch first and pass it in (see there).
+    """
+
+    if show.tmdb_id is None:
+        return {"seasons": 0, "episodes": 0}
+    if metadata is None:
+        with db.no_autoflush:
+            metadata = await fetch_show_metadata(
+                db, show.tmdb_id, episode_group_id=show.tmdb_episode_group_id, client_factory=client_factory
+            )
+    if metadata is None:
+        return {"seasons": 0, "episodes": 0}
+    # The whole plan was read before renumbering. A failed season/group read
+    # must never leave temporary negative episode numbers in the database.
+    details, season_plan, metadata_by_season = metadata.details, metadata.season_plan, metadata.episodes
+    show.title = details.title
+    show.year = details.year
+    show.overview = details.overview
+    show.poster_ref = details.poster_path
+    show.original_language = details.original_language
+    show.tvdb_id = details.tvdb_id
+    show.metadata_refreshed_at = utcnow()
+
+    # Renumbering in place would trip uq_episodes_show_season_number the
+    # moment an episode takes a slot another one still holds. Park every
+    # existing episode on a negative number first; the mapping is injective,
+    # so the parked values cannot collide either. Final numbers are written
+    # below. This runs in both directions, because switching back to the
+    # default structure renumbers just as much as switching away from it.
+    existing = (await db.scalars(select(Episode).where(Episode.show_id == show.id))).all()
+    by_tmdb = {episode.tmdb_id: episode for episode in existing if episode.tmdb_id is not None}
+    by_slot = {(episode.season_number, episode.episode_number): episode for episode in existing}
+    assignments = {}
+    for items in metadata_by_season.values():
+        for item in items:
+            episode = by_tmdb.get(item.tmdb_id) if item.tmdb_id is not None else None
+            if episode is None:
+                placeholder = by_slot.get((item.season_number, item.episode_number))
+                if placeholder is not None and (placeholder.tmdb_id is None or item.tmdb_id is None):
+                    episode = placeholder
+            assignments[(item.season_number, item.episode_number)] = episode
+    # Episodes absent from the response retain their original numbers.
+    moving = {episode.id: episode for episode in assignments.values() if episode is not None}
+    for episode in moving.values():
+        episode.season_number = -1000 - abs(episode.season_number)
+        episode.episode_number = -abs(episode.episode_number)
+    if existing:
+        await db.flush()
+
+    season_count = episode_count = 0
+    for season_meta in season_plan:
+        season = await db.scalar(
+            select(Season).where(Season.show_id == show.id, Season.season_number == season_meta.season_number)
+        )
+        if season is None:
+            counted = season_meta.season_number != 0 or get_integration_config_store().get_count_specials()
+            season = Season(
+                show_id=show.id,
+                season_number=season_meta.season_number,
+                title=season_meta.title,
+                counted=counted,
+                # A new season follows the show: one not monitored gains none.
+                monitored=show.monitored,
+                metadata_json={},
+            )
+            db.add(season)
+            await db.flush()
+        else:
+            season.title = season_meta.title
+        season.metadata_json = {
+            **dict(season.metadata_json or {}),
+            "episode_count": season_meta.episode_count,
+            "air_date": season_meta.air_date.isoformat() if season_meta.air_date else None,
+            "poster_path": season_meta.poster_path,
+            "provider": "tmdb",
+        }
+        season_count += 1
+        episode_metadata = metadata_by_season[season_meta.season_number]
+        for item in episode_metadata:
+            episode = assignments[(item.season_number, item.episode_number)]
+            if episode is None:
+                episode = Episode(
+                    show_id=show.id,
+                    season_id=season.id,
+                    season_number=item.season_number,
+                    episode_number=item.episode_number,
+                    presence_state=PresenceState.MISSING,
+                    # A newly aired episode follows its season, so one the
+                    # user stopped monitoring stays that way.
+                    monitored=season.monitored and show.monitored,
+                )
+                db.add(episode)
+            episode.season_id = season.id
+            episode.season_number = item.season_number
+            episode.episode_number = item.episode_number
+            episode.title = item.title
+            episode.air_date = item.air_date
+            episode.tmdb_id = item.tmdb_id
+            episode.metadata_json = {
+                **dict(episode.metadata_json or {}),
+                "overview": item.overview,
+                "provider": "tmdb",
+            }
+            episode_count += 1
+    # An ordering with fewer seasons leaves the surplus behind, in either
+    # direction. Drop the ones nothing landed in; a season still holding
+    # episodes is never touched, so no mapped media can be lost here.
+    planned = {season_meta.season_number for season_meta in season_plan}
+    for season in (await db.scalars(select(Season).where(Season.show_id == show.id))).all():
+        if season.season_number in planned:
+            continue
+        remaining = await db.scalar(
+            select(func.count()).select_from(Episode).where(Episode.season_id == season.id)
+        )
+        if not remaining:
+            await db.delete(season)
+    await db.flush()
+    return {"seasons": season_count, "episodes": episode_count}
 
 
 async def run_show_metadata_refresh(

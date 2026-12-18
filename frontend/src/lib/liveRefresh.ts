@@ -9,6 +9,11 @@ import type { LiveEventListener, LiveEventSubscription } from './liveEvents'
  * Every page used to hand-roll this with its own EventSource, timers and
  * visibility listener, each with slightly different rules. This is the one
  * implementation; pages say which events matter and how often to poll.
+ *
+ * A refresh that returns a promise is never overlapped: events arriving during
+ * it share one more refresh after it. Overlapping reads replace each other
+ * (see freshness.ts), so while media was being added, events came faster than
+ * a list loads and the page never got to show any of its reads.
  */
 export interface LiveRefreshOptions {
   /** Live events that trigger a refresh. */
@@ -69,9 +74,21 @@ export function startLiveRefresh(
   let pending: number | undefined
 
   const visible = () => env.document.visibilityState !== 'hidden'
+  let running = false
+  let again = false
   const run = () => {
     if (stopped || (onlyWhenVisible && !visible())) return
-    void refresh()
+    if (running) { again = true; return }
+    const result = refresh()
+    if (!(result instanceof Promise)) return
+    running = true
+    const finished = () => {
+      running = false
+      if (!again || stopped) return
+      again = false
+      schedule()
+    }
+    result.then(finished, finished)
   }
   const schedule = () => {
     if (coalesceMs <= 0) { run(); return }
@@ -86,7 +103,8 @@ export function startLiveRefresh(
       stream.addEventListener(name, listener)
     }
   }
-  const poll = pollMs ? env.setInterval(run, pollMs) : undefined
+  // A poll due during a refresh has nothing to add to it.
+  const poll = pollMs ? env.setInterval(() => { if (!running) run() }, pollMs) : undefined
   const onVisibility = () => { if (visible()) schedule() }
   if (refreshOnVisible) env.document.addEventListener('visibilitychange', onVisibility)
   if (immediate) run()

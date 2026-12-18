@@ -440,7 +440,7 @@ export function DownloadsPage() {
         : item
     )))
   })
-  useLiveRefresh(() => { void load(false); void refreshFacetsRef.current() }, { events: structuralDownloadEvents, coalesceMs: 1000 })
+  useLiveRefresh(() => Promise.all([load(false), refreshFacetsRef.current()]), { events: structuralDownloadEvents, coalesceMs: 1000 })
   useLiveRefresh(() => load(false), { pollMs: 10_000, refreshOnVisible: false })
   useLiveRefresh(() => refreshFacetsRef.current(), { pollMs: 30_000, refreshOnVisible: false })
 

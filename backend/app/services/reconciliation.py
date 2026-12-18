@@ -696,45 +696,80 @@ class PlexCandidateEvidence:
 _PLEX_SNAPSHOT_TTL_SECONDS = 300
 _plex_snapshot_cache: dict[tuple[str, str], tuple[float, Any]] = {}
 _plex_snapshot_locks: dict[int, asyncio.Lock] = {}
+#: A Plex that did not answer is not asked again for this long: each ask can
+#: take a whole timeout, once per folder of a batch.
+_PLEX_FAILURE_TTL_SECONDS = 60
+_plex_snapshot_failures: dict[tuple[str, str], tuple[float, Exception]] = {}
+#: A listing this close to expiring is refreshed before a write begins.
+_PLEX_PREFETCH_MARGIN_SECONDS = 60
 
 
 def clear_plex_snapshot_cache() -> None:
     """Forget the cached listing, e.g. once Plex settings change."""
 
     _plex_snapshot_cache.clear()
+    _plex_snapshot_failures.clear()
 
 
-async def _shared_plex_snapshot(client: PlexClient, url: str, token: str | None):
-    key = (url, hashlib.sha256((token or "").encode()).hexdigest())
+def _plex_snapshot_key(url: str, token: str | None) -> tuple[str, str]:
+    return (url, hashlib.sha256((token or "").encode()).hexdigest())
+
+
+def _known_plex_answer(key: tuple[str, str], *, margin: float = 0):
+    """The cached listing, or the recent failure to raise, or None to ask Plex."""
+
+    now = time.monotonic()
+    cached = _plex_snapshot_cache.get(key)
+    if cached is not None and now - cached[0] < _PLEX_SNAPSHOT_TTL_SECONDS - margin:
+        return cached[1]
+    failure = _plex_snapshot_failures.get(key)
+    if failure is not None and now - failure[0] < _PLEX_FAILURE_TTL_SECONDS:
+        return failure[1]
+    return None
+
+
+async def _shared_plex_snapshot(client: PlexClient, url: str, token: str | None, *, margin: float = 0):
+    key = _plex_snapshot_key(url, token)
     # One fetch at a time, so a batch of adds waits for the first listing
     # rather than each starting its own. A lock per event loop: tests run many.
     lock = _plex_snapshot_locks.setdefault(id(asyncio.get_running_loop()), asyncio.Lock())
     async with lock:
-        cached = _plex_snapshot_cache.get(key)
-        if cached is not None and time.monotonic() - cached[0] < _PLEX_SNAPSHOT_TTL_SECONDS:
-            return cached[1]
-        await client.health()
-        snapshot = await client.library_snapshot()
+        known = _known_plex_answer(key, margin=margin)
+        if isinstance(known, Exception):
+            raise known
+        if known is not None:
+            return known
+        try:
+            await client.health()
+            snapshot = await client.library_snapshot()
+        except Exception as exc:
+            _plex_snapshot_failures[key] = (time.monotonic(), exc)
+            raise
+        _plex_snapshot_failures.clear()
         _plex_snapshot_cache.clear()
         _plex_snapshot_cache[key] = (time.monotonic(), snapshot)
         return snapshot
 
 
 async def prefetch_plex_snapshot(db: AsyncSession) -> None:
-    """Fetch Plex's listing before a batch writes anything.
+    """Fetch Plex's listing before a movie is added, while nothing is written.
 
     Adding a movie writes first and checks Plex after, so a listing fetched
     then is fetched while holding SQLite's only write lock; every other save
-    (the qBittorrent poll) fails meanwhile. Fetched up front, each add reads
-    it from the cache. Best effort: a failure here is retried per folder.
+    (the qBittorrent poll) waits meanwhile. Called before every add, so a
+    batch that outlasts the listing never refetches it mid-write; almost
+    always it is cached and this costs nothing. Best effort.
     """
 
     configuration = await get_configured_plex(db)
     if configuration is None or not configuration.enabled:
         return
+    margin = _PLEX_PREFETCH_MARGIN_SECONDS
+    if _known_plex_answer(_plex_snapshot_key(configuration.url, configuration.token), margin=margin) is not None:
+        return
     client = PlexClient(configuration.url, configuration.token)
     try:
-        await _shared_plex_snapshot(client, configuration.url, configuration.token)
+        await _shared_plex_snapshot(client, configuration.url, configuration.token, margin=margin)
     except Exception:
         return
     finally:

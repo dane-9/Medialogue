@@ -99,6 +99,33 @@ describe('startLiveRefresh', () => {
     stop()
   })
 
+  it('lets a slow refresh finish, then runs once more for what came during it', async () => {
+    const h = harness()
+    const finish: Array<() => void> = []
+    const refresh = vi.fn(() => new Promise<void>((resolve) => { finish.push(resolve) }))
+    const stop = startLiveRefresh(refresh, { events: ['a'], coalesceMs: 100, pollMs: 1000 }, h.env)
+    for (let i = 0; i < 30; i += 1) { h.emit('a'); await vi.advanceTimersByTimeAsync(100) }
+    expect(refresh).toHaveBeenCalledTimes(1)
+    finish[0]()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    finish[1]()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    stop()
+  })
+
+  it('carries on after a refresh fails', async () => {
+    const h = harness()
+    const refresh = vi.fn(() => Promise.reject(new Error('offline')))
+    const stop = startLiveRefresh(refresh, { events: ['a'] }, h.env)
+    h.emit('a')
+    await vi.advanceTimersByTimeAsync(0)
+    h.emit('a')
+    expect(refresh).toHaveBeenCalledTimes(2)
+    stop()
+  })
+
   it('opens no stream without events, and stops everything on stop', () => {
     const h = harness()
     const refresh = vi.fn()
