@@ -44,7 +44,6 @@ export function mapEpisode(value: EpisodeDto): Episode {
     status: statuses[value.presence_state],
     revision: value.revision,
     quality: value.quality ?? undefined,
-    plex: mapPlexState(value.plex_state ?? 'unknown'),
     media: (value.media ?? []).map(mapEpisodeMedia),
   }
 }

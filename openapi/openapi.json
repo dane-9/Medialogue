@@ -4011,20 +4011,6 @@
             "title": "Monitored",
             "type": "boolean"
           },
-          "plex_state": {
-            "default": "unknown",
-            "enum": [
-              "matched",
-              "pending",
-              "not_found",
-              "conflict",
-              "multiple_versions",
-              "unavailable",
-              "unknown"
-            ],
-            "title": "Plex State",
-            "type": "string"
-          },
           "presence_state": {
             "$ref": "#/components/schemas/PresenceState"
           },

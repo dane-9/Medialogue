@@ -10,7 +10,7 @@ PROBLEM_PRESENTATIONS: dict[str, tuple[str, str, str]] = {
     "PLEX_IDENTITY_MISMATCH": (
         "Identity conflict",
         "Plex and Medialogue disagree about this media",
-        "Plex associates these files with different title or episode information. The files are untouched, but the two libraries will not agree until one identity is corrected.",
+        "Plex associates these files with different title information. The files are untouched, but the two libraries will not agree until one identity is corrected.",
     ),
     "DUPLICATE_PHYSICAL_RELEASE": (
         "Same-edition movie copies",

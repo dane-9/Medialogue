@@ -42,7 +42,8 @@ from app.schemas.torrent_status import MediaTorrentStatusResponse
 from app.services.plex_discover import lookup_tmdb_ratings
 from app.services.events import scope_predicate, show_event_scope
 from app.services.libraries import title_category
-from app.services.shows import PLEX_STATE_PRIORITY, add_show_from_tmdb, resolve_show_resource, set_media_file_episode_mappings, show_plex_state, show_problem_count
+from app.services.plex import overall_show_plex_state
+from app.services.shows import add_show_from_tmdb, resolve_show_resource, set_media_file_episode_mappings, show_plex_state, show_problem_count
 from app.services.jobs import create_job, publish_job_status
 from app.services.runtime_jobs import launch_runtime_job
 from app.services.tmdb import get_tmdb_configuration, run_show_metadata_refresh, sync_show_metadata
@@ -62,7 +63,6 @@ def _show_query():
         selectinload(Show.seasons).selectinload(Season.episodes).selectinload(Episode.media_maps).selectinload(EpisodeMediaMap.media_file).selectinload(MediaFile.media_directory),
         selectinload(Show.seasons).selectinload(Season.episodes).selectinload(Episode.media_maps).selectinload(EpisodeMediaMap.media_file).selectinload(MediaFile.episode_maps).selectinload(EpisodeMediaMap.episode),
         selectinload(Show.seasons).selectinload(Season.episodes).selectinload(Episode.media_maps).selectinload(EpisodeMediaMap.show_release).selectinload(ShowRelease.quality_definition),
-        selectinload(Show.plex_observations),
     )
 
 
@@ -220,7 +220,7 @@ async def _list_summaries(db: AsyncSession, shows: list[Show]) -> list[ShowSumma
             state = "Present" if any_present else "Missing"
         else:
             state = "Missing" if counted_present < total else "Present"
-        states = plex_states.get(show.id)
+        plex_state = overall_show_plex_state(plex_states.get(show.id, ()))
         items.append(
             ShowSummaryResponse(
                 id=show.id,
@@ -234,7 +234,7 @@ async def _list_summaries(db: AsyncSession, shows: list[Show]) -> list[ShowSumma
                 monitored=show.monitored,
                 identity_state=show.identity_state.value,
                 state=state,
-                plex_state=max(states, key=lambda item: PLEX_STATE_PRIORITY.get(item, 0)).value if states else "unknown",
+                plex_state=plex_state.value if plex_state is not None else "unknown",
                 season_count=season_counts.get(show.id, 0),
                 episode_count=total,
                 episodes_present=counted_present,
@@ -886,14 +886,12 @@ async def _season_responses(
     if release_statuses is None:
         release_ids = _show_release_ids(show)
         release_statuses = await release_torrent_statuses(db, release_ids, media_type="shows")
-    plex_by_file = {item.media_file_id: item.match_state.value for item in show.plex_observations if item.media_file_id}
     result: list[SeasonResponse] = []
     for season in sorted(show.seasons, key=lambda item: item.season_number):
         episode_rows: list[EpisodeResponse] = []
         for episode in sorted(season.episodes, key=lambda item: item.episode_number):
             media_rows: list[EpisodeMediaResponse] = []
             best_quality = None
-            plex_states: list[str] = []
             for mapping in episode.media_maps:
                 media_file = mapping.media_file
                 release = mapping.show_release
@@ -904,8 +902,6 @@ async def _season_responses(
                 quality = release.quality_definition.name if release and release.quality_definition else None
                 if media_file.exists and quality and best_quality is None:
                     best_quality = quality
-                if media_file.id in plex_by_file:
-                    plex_states.append(plex_by_file[media_file.id])
                 shared_numbers = sorted({
                     child.episode.episode_number
                     for child in media_file.episode_maps
@@ -928,11 +924,6 @@ async def _season_responses(
                         else MediaTorrentStatusResponse()
                     ),
                 ))
-            plex_state = "unknown"
-            for candidate in ("conflict", "multiple_versions", "unavailable", "pending", "not_found", "matched"):
-                if candidate in plex_states:
-                    plex_state = candidate
-                    break
             episode_rows.append(EpisodeResponse(
                 id=episode.id,
                 season_number=episode.season_number,
@@ -945,7 +936,6 @@ async def _season_responses(
                 presence_state=episode.presence_state.value,
                 revision=episode.revision,
                 quality=best_quality,
-                plex_state=plex_state,
                 media=media_rows,
             ))
         present = sum(item.presence_state == PresenceState.PRESENT.value for item in episode_rows)

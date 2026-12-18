@@ -506,6 +506,70 @@ def test_plex_recheck_show_exact_episode_path_match(client: TestClient) -> None:
     assert "movie_id" not in job["summary"]
 
 
+def test_plex_is_compared_with_the_show_and_not_its_episodes(client: TestClient, tmp_path) -> None:
+    from sqlalchemy import select
+
+    from app.db import session as db_session
+    from app.models.domain import Episode, Event, MediaFile, MediaType, PlexMatchState, PlexObservation, Problem, Severity
+
+    show_dir = tmp_path / "shows" / "Dollface 2019" / "Season 01"
+    show_dir.mkdir(parents=True)
+    episode = show_dir / "Dollface S01E01 2160p DSNP WEB-DL DD+ 5.1 H.265-HONE.mkv"
+    episode.write_bytes(b"one")
+    headers = _login(client)
+    _configure_tmdb(client, headers)
+    root = client.post(
+        "/api/v1/storage-roots", headers=headers,
+        json={"name": "Shows", "path": str(tmp_path / "shows"), "media_type": "shows"},
+    ).json()
+    assert _scan(client, headers, root["id"])["status"] == "completed"
+    show = client.get("/api/v1/shows").json()["items"][0]
+    _configure_plex(client, headers)
+
+    async def seed_old_records() -> None:
+        """What earlier versions kept: a conflict about one file's episode number."""
+
+        async with db_session.async_session_factory() as db:
+            row = await db.scalar(select(Episode))
+            media_file = await db.scalar(select(MediaFile))
+            db.add(PlexObservation(
+                media_type=MediaType.SHOWS, show_id=row.show_id, episode_id=row.id, media_file_id=media_file.id,
+                match_state=PlexMatchState.CONFLICT,
+            ))
+            db.add(Problem(
+                reason="PLEX_IDENTITY_MISMATCH", entity_type="show", entity_id=row.show_id, message="x",
+                severity=Severity.ERROR, details={},
+            ))
+            await db.commit()
+
+    async def stored() -> tuple[list, list]:
+        async with db_session.async_session_factory() as db:
+            observations = (await db.scalars(select(PlexObservation))).all()
+            events = (await db.scalars(select(Event.entity_type).where(Event.event_type.like("plex.%found")))).all()
+            return [(item.episode_id, item.media_file_id, item.match_state) for item in observations], list(events)
+
+    asyncio.run(seed_old_records())
+    assert client.get("/api/v1/shows").json()["items"][0]["plex_state"] == "matched"
+    # Plex numbers the episode differently.
+    behavior = FakePlexBehavior(exact_match=PlexMediaMatch(
+        rating_key="e", title="Another", year=2019, edition=None, file_path=str(episode), show_title="Dollface",
+        season_number=2, episode_number=9,
+    ))
+    client.app.dependency_overrides[plex_api.get_plex_client_factory] = lambda: behavior.factory
+    try:
+        assert _recheck_show(client, headers, show["resource_id"])["summary"]["state"] == "matched"
+        assert asyncio.run(stored()) == ([(None, None, PlexMatchState.MATCHED)], [])
+        assert client.get("/api/v1/problems?reason=PLEX_IDENTITY_MISMATCH&status=open").json()["total"] == 0
+        detail = client.get(f"/api/v1/shows/{show['resource_id']}").json()
+        assert detail["plex_state"] == "matched"
+        assert "plex_state" not in detail["seasons"][0]["episodes"][0]
+        behavior.exact_match = None
+        assert _recheck_show(client, headers, show["resource_id"])["summary"]["state"] == "not_found"
+    finally:
+        client.app.dependency_overrides.clear()
+    assert asyncio.run(stored()) == ([(None, None, PlexMatchState.NOT_FOUND)], ["show"])
+
+
 def test_plex_recheck_show_ignores_show_title_metadata_when_episode_numbers_match(client: TestClient) -> None:
     fixture_root = Path.cwd() / f"plex-show-title-fixture-{os.urandom(8).hex()}"
     show_dir = fixture_root / "Dollface 2019" / "Season 01"

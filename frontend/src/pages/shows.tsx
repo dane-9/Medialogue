@@ -228,8 +228,10 @@ export function ShowDetailPage({ id }: { id: string }) {
       const [job] = await systemApi.waitForJobs([accepted.job_id])
       await load()
       const summary = job?.summary ?? {}
-      const count = (key: string) => Number(summary[key] ?? 0)
-      if (job?.state === 'completed') setMessage(`Plex recheck complete: ${count('matched_releases')} matched, ${count('not_found_releases')} not in Plex, ${count('conflict_releases')} conflicts.`)
+      if (job?.state === 'completed') setMessage(summary.state === 'matched' ? 'Plex has this show.'
+        : summary.state === 'not_found' ? 'Plex does not have this show.'
+        : summary.state === 'unavailable' ? 'Plex could not be reached.'
+        : 'This show has no files to look for in Plex.')
       else if (job?.state === 'cancelled') setMessage('Plex recheck cancelled. No further Plex verification was performed.')
       else setMessage(`Plex recheck failed${job?.error ? `: ${job.error}` : '.'} Check Tasks for details.`)
     } catch (reason) { setMessage(reason instanceof Error ? reason.message : 'Plex recheck failed.') }
@@ -317,7 +319,7 @@ export function ShowDetailPage({ id }: { id: string }) {
     ? [...new Map(selectedSeason.episodes.flatMap((episode) => episode.media).filter((media) => media.showReleaseId).map((media) => [media.showReleaseId, media])).values()]
     : []
   const selectedDownloads = (show.incomingDownloads ?? []).filter((item) => item.seasonNumber === selectedSeason?.seasonNumber)
-  const visibleEpisodes = selectedSeason?.episodes.filter((episode) => episodeFilter === 'all' || episodeFilter === 'missing' && episode.status !== 'Present' || episodeFilter === 'problems' && plexAvailable && episode.plex === 'Conflict') ?? []
+  const visibleEpisodes = selectedSeason?.episodes.filter((episode) => episodeFilter === 'all' || episodeFilter === 'missing' && episode.status !== 'Present' || episodeFilter === 'problems' && episode.media.filter((media) => media.exists).length > 1) ?? []
   const missing = show.episodesMissing ?? Math.max(0, show.episodesTotal - show.episodesPresent)
   // Only states worth acting on: "Present" is the default for a show you are looking at.
   const heroStatus = needsAttention(show.status)
@@ -371,9 +373,9 @@ export function ShowDetailPage({ id }: { id: string }) {
       <Panel className="season-panel">
         {seasons.length ? <div className="season-tabs" role="tablist" aria-label="Seasons">
           {/* Specials last: they are the extras, not where the show starts. */}
-          {[...seasons].sort((a, b) => (a.seasonNumber === 0 ? 1 : 0) - (b.seasonNumber === 0 ? 1 : 0) || a.seasonNumber - b.seasonNumber).map((season) => <button type="button" role="tab" aria-selected={selectedSeason?.id === season.id} key={season.id}
-            className={`season-tab ${selectedSeason?.id === season.id ? 'selected' : ''} ${season.missingCount ? 'incomplete' : 'complete'}`}
-            onClick={() => { setSelectedSeasonId(season.id); setEpisodeFilter('all') }}>
+          {[...seasons].sort((a, b) => (a.seasonNumber === 0 ? 1 : 0) - (b.seasonNumber === 0 ? 1 : 0) || a.seasonNumber - b.seasonNumber).map((season) => <div role="presentation" key={season.id} className={`season-tab ${selectedSeason?.id === season.id ? 'selected' : ''} ${season.missingCount ? 'incomplete' : 'complete'}`}>
+            <MonitorMark monitored={season.monitored} title={seasonName(season)} onToggle={(value) => void setSeasonMonitored(season, value)} />
+            <button type="button" role="tab" aria-selected={selectedSeason?.id === season.id} onClick={() => { setSelectedSeasonId(season.id); setEpisodeFilter('all') }}>
             {seasonName(season)}
             <span className="season-tab-count">{season.presentCount}/{season.episodeCount}</span>
             {(() => {
@@ -382,17 +384,17 @@ export function ShowDetailPage({ id }: { id: string }) {
               const percent = Math.round(Math.min(...downloading.map((item) => item.progress)))
               return <span className="season-tab-download" aria-label={`Downloading, ${percent}%`}><Icon name="download" size={11} />{percent}%</span>
             })()}
-          </button>)}
+            </button>
+          </div>)}
         </div> : <div className="history-empty">No season metadata exists yet.</div>}
         {selectedSeason && <>
           <div className="season-bar">
-            <MonitorMark monitored={selectedSeason.monitored} onToggle={(value) => void setSeasonMonitored(selectedSeason, value)} />
+            <Button variant="primary" icon="search" onClick={() => setSearching(selectedSeason)}>Search season</Button>
             <span className="season-bar-count">{selectedSeason.presentCount} / {selectedSeason.episodeCount} present</span>
             <Tooltip content={selectedSeason.counted ? 'Included in the show’s episode totals.' : 'Left out of the show’s episode totals.'}>
               <label className="inline-check"><input type="checkbox" checked={selectedSeason.counted} onChange={(event) => void setSeasonCounted(selectedSeason, event.target.checked)} />Counted</label>
             </Tooltip>
             <div className="episode-filter-chips"><button className={episodeFilter === 'all' ? 'active' : ''} onClick={() => setEpisodeFilter('all')}>All</button><button className={episodeFilter === 'missing' ? 'active' : ''} onClick={() => setEpisodeFilter('missing')}>Missing</button><button className={episodeFilter === 'problems' ? 'active' : ''} onClick={() => setEpisodeFilter('problems')}>Problems</button></div>
-            <Button variant="secondary" icon="search" onClick={() => setSearching(selectedSeason)}>Search season</Button>
           </div>
           {selectedDownloads.length > 0 && <div className="release-status-list season-downloads">{selectedDownloads.map((item) => <IncomingReleaseRow key={item.id ?? item.name} incoming={item} />)}</div>}
           {selectedReleaseMedia.length > 0 && <div className="release-status-list">{selectedReleaseMedia.map((media) => <div className="release-evidence-row" key={media.showReleaseId}><div className="release-icon kind-show"><Icon name="tv-screen" size={16} /></div><div className="release-main"><strong>{media.releaseName ?? media.path}</strong><small>{media.releaseScope === 'season_pack' ? 'Season pack' : 'Episode release'}</small></div><div className="release-tags"><QbitStatusBadge status={media.torrentStatus} showState /></div></div>)}</div>}
@@ -410,7 +412,6 @@ export function ShowDetailPage({ id }: { id: string }) {
               <td>{selectedDownloads.length && !media
                 ? <Badge tone="blue">Downloading</Badge>
                 : <Badge tone={statusTone(episode.status)}>{episode.status}</Badge>}</td>
-              {plexAvailable && <td><Badge tone={statusTone(episode.plex)}>Plex {episode.plex}</Badge></td>}
               <td className="episode-map-cell">{media && <Tooltip content="Map this file to other episodes"><button type="button" className="icon-button" aria-label={`Map ${media.path}`} onClick={() => editMapping(media, selectedSeason)}><Icon name="shuffle" size={14} /></button></Tooltip>}</td>
             </tr>
           })}</tbody></table>{!visibleEpisodes.length && <div className="history-empty">No episodes match this filter.</div>}</div>

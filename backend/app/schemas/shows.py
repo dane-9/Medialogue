@@ -98,7 +98,6 @@ class EpisodeResponse(BaseModel):
     presence_state: PresenceState
     revision: int
     quality: str | None = None
-    plex_state: ShowPlexState = "unknown"
     media: list[EpisodeMediaResponse] = Field(default_factory=list)
 
 

@@ -28,7 +28,6 @@ from app.models.domain import (
     MediaType,
     NewMediaState,
     ParseEvidence,
-    PlexMatchState,
     PlexObservation,
     PresenceState,
     Problem,
@@ -49,6 +48,7 @@ from app.parser import extract_episode_numbers, parse_release, parse_season_fold
 from app.services.discoveries import retire_missing_new_media_discovery, stage_media_discovery
 from app.services.libraries import directory_library_id, note_title_in_other_library
 from app.services.events import create_event
+from app.services.plex import overall_show_plex_state
 from app.services.quality_profiles import evaluate_current_release_score, preferred_release_name
 from app.services.reconciliation import open_problem, resolve_problem
 from app.services.title_blocklist import blocked_title, ensure_title_allowed
@@ -1506,21 +1506,9 @@ async def show_problem_count(db: AsyncSession, show_id: UUID) -> int:
     )
 
 
-# The worst Plex state wins when a show has several observations.
-PLEX_STATE_PRIORITY = {
-    PlexMatchState.CONFLICT: 5,
-    PlexMatchState.MULTIPLE_VERSIONS: 4,
-    PlexMatchState.UNAVAILABLE: 3,
-    PlexMatchState.PENDING: 2,
-    PlexMatchState.NOT_FOUND: 1,
-    PlexMatchState.MATCHED: 0,
-}
-
-
 async def show_plex_state(db: AsyncSession, show_id: UUID) -> str:
     states = (
         await db.scalars(select(PlexObservation.match_state).where(PlexObservation.show_id == show_id))
     ).all()
-    if not states:
-        return "unknown"
-    return max(states, key=lambda state: PLEX_STATE_PRIORITY.get(state, 0)).value
+    state = overall_show_plex_state(states)
+    return state.value if state is not None else "unknown"

@@ -307,7 +307,6 @@ export interface Episode {
   status: 'Present' | 'Missing'
   revision: number
   quality?: string
-  plex: 'Verified' | 'Pending' | 'Not in Plex' | 'Multiple versions' | 'Conflict' | 'Unavailable'
   media: EpisodeMedia[]
 }
 

@@ -4729,12 +4729,6 @@ export interface components {
             media?: components["schemas"]["EpisodeMediaResponse"][];
             /** Monitored */
             monitored: boolean;
-            /**
-             * Plex State
-             * @default unknown
-             * @enum {string}
-             */
-            plex_state: "matched" | "pending" | "not_found" | "conflict" | "multiple_versions" | "unavailable" | "unknown";
             presence_state: components["schemas"]["PresenceState"];
             /** Quality */
             quality?: string | null;
