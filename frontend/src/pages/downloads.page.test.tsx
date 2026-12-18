@@ -61,6 +61,24 @@ describe('Downloads page', () => {
     expect(screen.getByText('214 payloads')).toBeTruthy()
   })
 
+  it('updates the filter counts and the total together', async () => {
+    api.downloads.mockResolvedValue({ items: [download()], total: 1, pages: 2, page: 1 })
+    renderPage(<DownloadsPage />, '/downloads')
+    await screen.findByText(/· 1 payload$/)
+    let answer: (value: unknown) => void = () => undefined
+    api.downloadFacets.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    api.downloads.mockResolvedValue({ items: [download()], total: 7, pages: 2, page: 1 })
+    const reads = api.downloads.mock.calls.length
+    act(() => live.emit('torrent.detected'))
+    await waitFor(() => expect(api.downloads.mock.calls.length).toBeGreaterThan(reads), { timeout: 3000 })
+    await act(async () => { await Promise.resolve() })
+    // The rows wait for the counts read with them.
+    expect(screen.queryByText(/· 7 payloads$/)).toBeNull()
+    await act(async () => { answer({ counts: { all: 7 }, categories: [], tags: [], trackers: [] }) })
+    expect(await screen.findByText(/· 7 payloads$/)).toBeTruthy()
+    expect(screen.getAllByText('7').length).toBeGreaterThan(0)
+  })
+
   it('never shows one client\'s answer under another, however late it comes', async () => {
     api.downloadClients.mockResolvedValue([client, { ...client, id: 'client-2', name: 'Series', scope: 'shows' }])
     const waiting: Record<string, (() => void)[]> = { 'client-1': [], 'client-2': [] }

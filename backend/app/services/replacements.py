@@ -26,7 +26,7 @@ from app.models.domain import (AssociationType, EpisodeMediaMap, Job, JobStatus,
 from app.services.integration_state import list_configured_indexers, get_configured_indexer
 from app.services.jobs import run_job, update_job
 from app.services.payload_groups import GROUP_KEY
-from app.services.release_source import ReleaseSource, SourceLookup, source_lookup, source_of_releases
+from app.services.release_source import SourceLookup, source_lookup, source_of_releases
 from app.services.format_breakdown import comparison_formats
 from app.services.quality_profiles import profiles_cached
 from app.services.same_file_links import apply_same_file_results, note_same_file_results
@@ -626,23 +626,22 @@ async def _replacing_title_ids(db: AsyncSession) -> set[str]:
     return ids
 
 
-async def replacement_queue(db: AsyncSession, *, details: bool = True) -> list[dict[str, Any]]:
-    """Every title Replace Media lists (shared briefly). Callers must not change the rows."""
+async def replacement_queue(db: AsyncSession) -> list[dict[str, Any]]:
+    """Every title Replace Media lists (shared briefly). Callers must not change the rows.
 
-    return await shared_result(("queue", details), db, lambda session: _replacement_queue(session, details=details))
+    The sidebar counts this same copy: a lighter one of its own was rebuilt at
+    another moment, so the count and the page disagreed.
+    """
+
+    return await shared_result(("queue",), db, _replacement_queue)
 
 
 pin_shared_result(("titles",), lambda session: _replacing_title_ids(session))
-pin_shared_result(("queue", True), lambda session: _replacement_queue(session, details=True))
-pin_shared_result(("queue", False), lambda session: _replacement_queue(session, details=False))
+pin_shared_result(("queue",), lambda session: _replacement_queue(session))
 
 
-async def _replacement_queue(db: AsyncSession, *, details: bool = True) -> list[dict[str, Any]]:
-    """Every title Replace Media lists, with its status.
-
-    ``details=False`` skips what only the page shows (sources, score
-    breakdowns, live downloads, folders), for the polled sidebar count.
-    """
+async def _replacement_queue(db: AsyncSession) -> list[dict[str, Any]]:
+    """Every title Replace Media lists, with its status."""
 
     targets, reviews = await _shared_replacement_targets(db)
     bulk_search, searching_keys = await _search_scope(db)
@@ -667,7 +666,7 @@ async def _replacement_queue(db: AsyncSession, *, details: bool = True) -> list[
     seasons = {season.id: (season, show) for season, show in season_rows}
 
     # Every listed title's source in a few queries, not a few per title.
-    sources = await source_lookup(db, [torrent for entry in targets for torrent in entry.torrents]) if details else None
+    sources = await source_lookup(db, [torrent for entry in targets for torrent in entry.torrents])
     items: list[dict[str, Any]] = []
     for entry in targets:
         target, torrents = entry.target, entry.torrents
@@ -679,7 +678,7 @@ async def _replacement_queue(db: AsyncSession, *, details: bool = True) -> list[
         movie = movies.get(target.movie_id) if target.movie_id else None
         season, show = seasons.get(target.season_id, (None, None)) if target.season_id else (None, None)
         in_progress = bool(row and row.execution_state in ACTIVE_STATES)
-        source = sources.source(torrents) if sources is not None else ReleaseSource()
+        source = sources.source(torrents)
         items.append(_item(
             reason=REASON_LABELS[entry.reason], reason_code=entry.reason, reason_since=entry.since,
             lost_evidence=_lost_evidence(torrents) if entry.reason in {REMOVED_FROM_TRACKER, TRUMPED} else [],
@@ -713,8 +712,8 @@ async def _replacement_queue(db: AsyncSession, *, details: bool = True) -> list[
             execution_state=row.execution_state if row else None, error=row.execution_error if row else None,
             same_file=bool(row and (row.comparison_snapshot or {}).get("same_file")),
             link_failed=bool(row and (row.comparison_snapshot or {}).get("link_failed")),
-            **(await _download_live(db, row) if row and details else {}),
-            **(await _breakdown(db, row, current_score_snapshot=target.reference.score_snapshot) if row and details else {}),
+            **(await _download_live(db, row) if row else {}),
+            **(await _breakdown(db, row, current_score_snapshot=target.reference.score_snapshot) if row else {}),
             searching=not in_progress and (target.target_key in searching_keys or (bulk_search and not dismissed)),
         ))
 
@@ -734,7 +733,7 @@ async def _replacement_queue(db: AsyncSession, *, details: bool = True) -> list[
                                         .where(Season.id == row.season_id))).first() if row.season_id else None
         season, show = season_show if season_show else (None, None)
         current_ids = [UUID(value) for value in row.current_release_ids or []]
-        source = ReleaseSource() if not details else await source_of_releases(
+        source = await source_of_releases(
             db,
             movie_release_ids=current_ids if row.media_type == MediaType.MOVIES else (),
             show_release_ids=current_ids if row.media_type != MediaType.MOVIES else (),
@@ -757,11 +756,10 @@ async def _replacement_queue(db: AsyncSession, *, details: bool = True) -> list[
             candidate_published_at=row.published_at,
             indexer_id=str(row.indexer_id) if row.indexer_id else None,
             execution_state=row.execution_state, error=row.execution_error,
-            **(await _download_live(db, row) if details else {}),
-            **(await _breakdown(db, row) if details else {}),
+            **(await _download_live(db, row)),
+            **(await _breakdown(db, row)),
         ))
-    if details:
-        await _attach_root_names(db, items)
+    await _attach_root_names(db, items)
     return sorted(items, key=lambda item: (item["dismissed"], not item["needs_attention"], item["title"].casefold()))
 
 
@@ -891,7 +889,10 @@ async def run_replacement_search(job_id: UUID, *, target_key: str | None = None,
     """
 
     async def worker(db, job):
-        await update_job(db, job, status=JobStatus.RUNNING)
+        # A search for one title says which, so Replace Media does not take its
+        # progress for that of a search through the whole list.
+        scope = {"target_key": target_key} if target_key else {}
+        await update_job(db, job, status=JobStatus.RUNNING, progress={"percent": 0, **scope})
         await db.commit()
         targets = await replacement_targets(db)
         reviews = await _reviews(db, [entry.target.target_key for entry in targets])
@@ -933,12 +934,12 @@ async def run_replacement_search(job_id: UUID, *, target_key: str | None = None,
             review.last_search_at = datetime.now(timezone.utc)
             review.last_search_result = "candidate" if best else "no_match" if success else "failed"
             await update_job(db, job, progress={"percent": round((position + 1) / len(targets) * 100),
-                                                "current": position + 1, "total": len(targets)})
+                                                "current": position + 1, "total": len(targets), **scope})
             await db.commit()
         await update_job(db, job, status=JobStatus.COMPLETED,
             summary={**(job.summary or {}), "targets": len(targets), "candidates_found": found, "indexer_failures": failures,
                      "message": f"Found {found} suitable replacement(s). No downloads were started."},
-            progress={"percent": 100})
+            progress={"percent": 100, **scope})
     await run_job(job_id, worker, failure_code="REPLACEMENT_SEARCH_FAILED", failure_message="Replacement search failed")
 
 

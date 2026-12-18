@@ -17,6 +17,7 @@ import { formatBytes } from '../components/ReleaseResults'
 import type { Movie, MovieRelease, Problem } from '../types'
 import { CUSTOM_EDITION, EditionDraft, Page, PosterImage, THEATRICAL_EDITION, TMDBCandidate, editionChoices, editionUpdate, tmdbPosterUrl } from './shared'
 import { useLiveRefresh } from '../lib/liveRefresh'
+import { useShownSidebarCount } from '../lib/sidebarCounts'
 
 function problemRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -616,6 +617,8 @@ export function ProblemsPage() {
   const [pages, setPages] = useState(0)
   const [total, setTotal] = useState(0)
   const [summary, setSummary] = useState<{ open: number; suppressed: number; workflows: Record<string, number> }>({ open: 0, suppressed: 0, workflows: {} })
+  const [counted, setCounted] = useState(false)
+  useShownSidebarCount('problems', counted ? summary.open : undefined)
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
@@ -627,7 +630,7 @@ export function ProblemsPage() {
   const [editingPlexIdentity, setEditingPlexIdentity] = useState(false)
   const [plexConfiguration, setPlexConfiguration] = useState<Awaited<ReturnType<typeof integrationsApi.plexConfiguration>>>()
   const loadGeneration = useRef(0)
-  const reloadCurrent = useRef<() => void>(() => undefined)
+  const reloadCurrent = useRef<() => Promise<void>>(async () => undefined)
   const updateProblemView = (changes: Record<string, string | null>) => {
     setProblemSearchParams((current) => updateUrlParams(current, changes), { replace: true })
   }
@@ -641,18 +644,19 @@ export function ProblemsPage() {
         problemsApi.problemSummary(),
       ])
       if (generation !== loadGeneration.current) return
-      setItems(payload.items); setTotal(payload.total); setPages(payload.pages); setPage(payload.page); setSummary(nextSummary)
+      setItems(payload.items); setTotal(payload.total); setPages(payload.pages); setPage(payload.page); setSummary(nextSummary); setCounted(true)
       if (selected && !payload.items.some((problem) => problem.id === selected)) setSelected('')
       if (!preserveMessage) setMessage('')
     } catch (reason) { if (generation === loadGeneration.current) setMessage(reason instanceof Error ? reason.message : 'Could not load Problems.') }
     finally { if (generation === loadGeneration.current) setLoading(false) }
   }
-  reloadCurrent.current = () => void load(page, true)
+  reloadCurrent.current = () => load(page, true)
 
   useEffect(() => { void load(1) }, [workflow, reasonFilter, severityFilter, queueStatus])
   useLiveRefresh(() => reloadCurrent.current(), {
     events: ['problem.created', 'problem.updated', 'problem.resolved', 'problem.deleted'],
     coalesceMs: 150,
+    pollMs: 60_000,
   })
   useEffect(() => { integrationsApi.plexConfiguration().then(setPlexConfiguration).catch(() => undefined) }, [])
 

@@ -11,7 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import JSON, case, func, select, type_coerce
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import defer, load_only
+from sqlalchemy.orm import defer
 
 from app.services.shows import resolve_show_resource
 from app.api import downloads as downloads_api
@@ -531,6 +531,12 @@ async def list_upgrade_candidates(
     db: AsyncSession = Depends(get_db),
 ) -> list[UpgradeCandidateResponse]:
     await release_connection(db)
+    return await _shared_upgrade_list(db, media_type, summary=summary)
+
+
+async def _shared_upgrade_list(
+    db: AsyncSession, media_type: MediaType | None, *, summary: bool,
+) -> list[UpgradeCandidateResponse]:
     return await shared_result(
         ("upgrades", media_type, summary), db, lambda session: _list_upgrade_candidates(session, media_type, summary=summary)
     )
@@ -844,50 +850,24 @@ async def count_upgrade_candidates(
 
     One already submitted is being acted on, and one that cannot be submitted is
     not a decision to make, so neither belongs in a badge that should reach zero
-    once the queue has been worked through.
+    once the queue has been worked through. A snoozed one is decided, for now.
+
+    Counted from the list Upgrade Media shows, so the two always agree.
     """
 
-    pending = (
-        await db.execute(
-            select(UpgradeCandidate, type_coerce(_snapshot_edition(), JSON))
-            .options(load_only(
-                UpgradeCandidate.movie_id, UpgradeCandidate.season_id, UpgradeCandidate.media_type,
-                UpgradeCandidate.current_release_ids, UpgradeCandidate.title, UpgradeCandidate.execution_state,
-                UpgradeCandidate.target_key,
-                raiseload=True,
-            ))
-            .where(
-                ~UpgradeCandidate.target_key.startswith("replace:"),
-                UpgradeCandidate.execution_state.is_(None),
-                UpgradeCandidate.execution_eligible.is_(True),
-            )
-        )
-    ).tuples().all()
-    await release_connection(db)
-    replacing = await _titles_in_replace_media(db) if pending else set()
-    # A snoozed upgrade is a decision already made, for now.
-    snoozed = set(await _active_snoozes(db)) if pending else set()
-    pending = [(row, candidate) for row, candidate in pending if row.target_key not in snoozed]
-    # The same edition check the list applies: a different edition cannot be started.
-    editions: dict[UUID, str | None] = {}
-    for chunk in _in_chunks({ids[0] for row, _ in pending if row.media_type == MediaType.MOVIES and (ids := _release_ids(row))}):
-        editions.update((await db.execute(
-            select(MovieRelease.id, MovieRelease.effective_edition).where(MovieRelease.id.in_(chunk))
-        )).tuples().all())
-
-    def startable(row: UpgradeCandidate, candidate: dict[str, Any]) -> bool:
-        if row.media_type != MediaType.MOVIES:
-            return True
-        release_ids = _release_ids(row)
-        return same_edition(editions.get(release_ids[0]) if release_ids else None, _candidate_edition(row.title, candidate))
-
-    count = sum(1 for row, candidate in pending if not _left_to_replace_media(row, replacing) and startable(row, candidate))
     read_only = list(
         await db.scalars(
             select(StorageRoot.name)
             .where(StorageRoot.access_mode == AccessMode.READ_ONLY)
             .order_by(StorageRoot.name)
         )
+    )
+    await release_connection(db)
+    now = datetime.now(timezone.utc)
+    count = sum(
+        1 for item in await _shared_upgrade_list(db, None, summary=True)
+        if item.execution_state is None and item.execution_eligible
+        and not (item.snoozed_until and item.snoozed_until > now)
     )
     return UpgradeCandidateCount(count=count, read_only_roots=read_only)
 

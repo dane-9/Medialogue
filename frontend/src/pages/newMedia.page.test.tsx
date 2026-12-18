@@ -17,7 +17,7 @@ vi.mock('../api/modules/settings', () => ({ settingsApi: { qualityProfiles: () =
 
 import { NewMediaPage } from './newMedia'
 import { clearListCache } from '../lib/listCache'
-import { setServerNewMediaCount, useNewMediaCount } from '../lib/newMediaCount'
+import { readSidebarCount, useSidebarCount } from '../lib/sidebarCounts'
 
 const discovery = (id: string): MediaDiscovery => ({
   id, directoryId: `d-${id}`, path: `/media/movies/${id}`, rootName: 'Movies', exists: true, mediaType: 'movies',
@@ -52,7 +52,7 @@ describe('NewMediaPage rescan', () => {
     api.currentAddJob.mockImplementation(async () => adding(state.done))
     api.job.mockImplementation(async () => adding(state.done))
     api.discoveries.mockImplementation(async () => state.left.map(discovery))
-    const Badge = () => <output data-testid="badge">{useNewMediaCount()}</output>
+    const Badge = () => <output data-testid="badge">{useSidebarCount('newMedia')}</output>
     const live = installLiveEvents()
     renderPage(<><NewMediaPage /><Badge /></>, '/new-media')
     expect(await screen.findByText('Adding 0 of 3…')).toBeTruthy()
@@ -61,7 +61,7 @@ describe('NewMediaPage rescan', () => {
 
     Object.assign(state, { done: 1, left: ['Two', 'Three'] })
     // The server's own count says nothing while the page shows the list.
-    setServerNewMediaCount(99)
+    await readSidebarCount('newMedia', async () => 99)
     live.emit('job.status', {
       event: 'job.status', entity_type: 'job', entity_id: 'add-1', timestamp: '2026-12-18T12:00:00Z',
       data: { job_id: 'add-1', job_type: 'new_media_add', status: 'running', progress: {}, error: null, cancellable: true, revision: 2,

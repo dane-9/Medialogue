@@ -33,6 +33,7 @@ import { parseJobStatusLiveEvent } from './validation/liveEvents'
 import type { DownloadClient, UpgradeSearchResults } from './types'
 import { useLiveEvent, useLiveRefresh } from './lib/liveRefresh'
 import { HeadCheck } from './components/SelectionBar'
+import { useShownSidebarCount } from './lib/sidebarCounts'
 
 const SEARCH_JOB = 'search_media_replacements'
 
@@ -52,6 +53,14 @@ function statusOf(item: ReplacementItem): ReplaceStatus {
   if (item.tab === 'in_progress') return 'in_progress'
   if (item.tab === 'dismissed') return 'ignored'
   return 'all'
+}
+
+/** How far a search through the whole list is. */
+interface BulkProgress { percent: number; current?: number; total?: number }
+
+function bulkProgressOf(progress: Record<string, unknown>): BulkProgress {
+  const number = (value: unknown) => typeof value === 'number' ? value : undefined
+  return { percent: number(progress.percent) ?? 0, current: number(progress.current), total: number(progress.total) }
 }
 
 const UNKNOWN_FOLDER = 'Not in the library'
@@ -109,7 +118,7 @@ export default function ReplaceMediaPage() {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
-  const [bulkProgress, setBulkProgress] = useState<number | null>(null)
+  const [bulkProgress, setBulkProgress] = useState<BulkProgress | null>(null)
   // The full release list for one row, opened from its rail button.
   const [resultsTarget, setResultsTarget] = useState<ReplacementItem | null>(null)
   const [results, setResults] = useState<UpgradeSearchResults | null>(null)
@@ -134,7 +143,9 @@ export default function ReplaceMediaPage() {
       setError((current) => current || (reason instanceof Error ? reason.message : 'Could not load download clients.'))
     })
     try {
-      await freshRows(replacementsApi.queue, (queue) => {
+      // Undefined when it could not be read: what is shown stays.
+      await freshRows(() => Promise.all([replacementsApi.queue(), replacementsApi.currentSearch().catch(() => undefined)]), ([queue, search]) => {
+        if (search !== undefined) setBulkProgress(search && bulkProgressOf(search))
         rememberList('replaceMedia', queue.items)
         setItems(queue.items)
         setListFresh(true)
@@ -163,8 +174,9 @@ export default function ReplaceMediaPage() {
   }
   useLiveEvent(['job.status'], (event) => {
     const job = searchJob(event.data)
-    if (!job) return
-    if (job.status === 'running' || job.status === 'queued') setBulkProgress(typeof job.progress.percent === 'number' ? job.progress.percent : 0)
+    // A search for one title names it; the toolbar follows the whole list's.
+    if (!job || job.progress.target_key || job.status === 'queued') return
+    if (job.status === 'running') setBulkProgress(bulkProgressOf(job.progress))
     else setBulkProgress(null)
   })
   useLiveRefresh(() => loadRef.current(), {
@@ -195,6 +207,7 @@ export default function ReplaceMediaPage() {
     } finally { setBusy('') }
   }
 
+  useShownSidebarCount('replace', loading ? undefined : items.filter((item) => item.needs_attention).length)
   // Grouped by media folder within a status, as Upgrade Media is.
   const statusCounts = useMemo(() => {
     const counts: Record<ReplaceStatus, number> = { all: 0, in_progress: 0, attention: 0, ignored: 0 }
@@ -291,7 +304,7 @@ export default function ReplaceMediaPage() {
   const clientsFor = (kind: MediaKind) => clients?.filter((client) => client.enabled && client.scope === kind) ?? []
 
   const search = (targets: ReplacementItem[] | 'all') => act('search', async () => {
-    if (targets === 'all') { await replacementsApi.search(); setBulkProgress(0) }
+    if (targets === 'all') { await replacementsApi.search(); setBulkProgress({ percent: 0 }) }
     else for (const item of targets) await replacementsApi.search(item.target_key)
     clearPicks()
     setMessage('Searching for replacements. Results appear as they are found; nothing is downloaded automatically.')
@@ -389,6 +402,9 @@ export default function ReplaceMediaPage() {
       try {
         await upgradesApi.executeUpgrade(item.candidate_id!, clientFor[(item.media_type ?? 'movies') as MediaKind], undefined, false)
         submitted += 1
+        // Each one moves to In progress as it is submitted, not all at the end.
+        setItems((current) => current.map((entry) => entry.target_key === item.target_key
+          ? { ...entry, tab: 'in_progress', execution_state: 'submitted', needs_attention: false } : entry))
       } catch (reason) {
         failures.push(`${item.title}: ${reason instanceof Error ? reason.message : 'submission failed'}`)
       }
@@ -693,7 +709,7 @@ export default function ReplaceMediaPage() {
 
         <div className="new-media-add">
           {bulkProgress !== null
-            ? <span className="replace-bulk-progress"><span className="replace-spinner" aria-hidden="true" />Searching all titles · {Math.round(bulkProgress)}%</span>
+            ? <span className="replace-bulk-progress"><span className="replace-spinner" aria-hidden="true" />{bulkProgress.total ? `Searching titles · ${bulkProgress.current ?? 0} of ${bulkProgress.total}` : `Searching all titles · ${Math.round(bulkProgress.percent)}%`}</span>
             : <span>{chosen.length ? `${chosen.length} selected` : shownStatus === 'in_progress' ? 'Replacements on their way. Progress updates live.' : shownStatus === 'attention' ? 'These replacements are waiting for you.' : 'Select titles to act on them together.'}</span>}
           <div className="toolbar-spacer" />
           {shownStatus === 'ignored'

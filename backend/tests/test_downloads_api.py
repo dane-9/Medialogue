@@ -1096,6 +1096,20 @@ def test_download_pages_are_stable_and_filters_match_exact_states_and_hosts(clie
     assert listed > 0 and elsewhere["counts"]["all"] == 0
     assert elsewhere["client_payloads"] == facets["client_payloads"] == {str(client_id): listed}
 
+    # Cross-seeds of one payload are one row, so every filter counts them once.
+    async def cross_seed() -> None:
+        async with db_session.async_session_factory() as db:
+            for torrent in (await db.scalars(select(Torrent).limit(3))).all():
+                torrent.metadata_json = {**(torrent.metadata_json or {}), "payload_group": "payload:shared"}
+            await db.commit()
+
+    asyncio.run(cross_seed())
+    grouped = client.get(f"/api/v1/downloads/facets?client_id={client_id}").json()["counts"]
+    assert grouped["all"] == listed - 2
+    for key, count in grouped.items():
+        shown = client.get("/api/v1/downloads", params={"client_id": str(client_id), "filters": key}).json()["total"]
+        assert (key, shown) == (key, count)
+
     moving = client.get(f"/api/v1/downloads?client_id={client_id}&filters=moving&page_size=50").json()
     assert moving["total"] == facets["counts"]["moving"] == 1
     assert moving["items"][0]["activity"] == "moving"

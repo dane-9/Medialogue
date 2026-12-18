@@ -1037,6 +1037,9 @@ async def download_facets(
 ) -> DownloadFacetsResponse:
     """Counts for every rail row, plus the category and tracker lists.
 
+    A row counts payloads, as the table and its total do: cross-seeds of one
+    payload are one line there, so they count once here too.
+
     One query returning a few narrow columns; the counting itself is trivial in
     Python and avoids a separate aggregate per row of the rail.
     """
@@ -1057,71 +1060,73 @@ async def download_facets(
                 Torrent.archive_state,
                 _tracker_state_expression(),
                 _tracker_host_expression(),
+                _payload_group_expression(),
             )
             .join(Torrent, Torrent.id == TorrentClientObservation.torrent_id)
             .where(*conditions)
         )
     ).all()
 
-    counts: dict[str, int] = defaultdict(int)
+    matching: dict[str, set[str]] = defaultdict(set)
     categories: set[str] = set()
     tag_names: set[str] = set()
     trackers: set[str] = set()
-    for activity, progress, down, up, category, tags, archive_state, tracker_state, tracker_host in rows:
-        counts["all"] += 1
-        counts["category:all"] += 1
-        counts["tag:all"] += 1
-        counts["tracker:all"] += 1
+    for activity, progress, down, up, category, tags, archive_state, tracker_state, tracker_host, payload in rows:
+        matching["all"].add(payload)
+        matching["category:all"].add(payload)
+        matching["tag:all"].add(payload)
+        matching["tracker:all"].add(payload)
         if activity in {"downloading", "metadata", "stalled"}:
-            counts["downloading"] += 1
+            matching["downloading"].add(payload)
         if activity == "seeding":
-            counts["seeding"] += 1
+            matching["seeding"].add(payload)
         if float(progress) >= 1:
-            counts["completed"] += 1
+            matching["completed"].add(payload)
         if activity in {"downloading", "metadata", "stalled", "checking"}:
-            counts["running"] += 1
+            matching["running"].add(payload)
         if activity in {"paused", "queued"}:
-            counts["stopped"] += 1
+            matching["stopped"].add(payload)
         if down > 0 or up > 0:
-            counts["active"] += 1
+            matching["active"].add(payload)
         if activity == "stalled":
-            counts["stalled"] += 1
+            matching["stalled"].add(payload)
         if activity == "checking":
-            counts["checking"] += 1
+            matching["checking"].add(payload)
         if activity == "moving":
-            counts["moving"] += 1
+            matching["moving"].add(payload)
         if activity in {"error", "missing"}:
-            counts["error"] += 1
+            matching["error"].add(payload)
         if activity in {"error", "missing"} or archive_state == TorrentArchiveState.FAILED or tracker_state == "unregistered":
-            counts["attention"] += 1
+            matching["attention"].add(payload)
         if archive_state == TorrentArchiveState.ARCHIVED:
-            counts["backed-up"] += 1
+            matching["backed-up"].add(payload)
 
         if category:
             categories.add(category)
-            counts[f"category:{category}"] += 1
+            matching[f"category:{category}"].add(payload)
         else:
-            counts["category:none"] += 1
+            matching["category:none"].add(payload)
 
         row_tags = [str(tag) for tag in (tags or []) if str(tag).strip()]
         if row_tags:
             for tag in row_tags:
                 tag_names.add(tag)
-                counts[f"tag:{tag}"] += 1
+                matching[f"tag:{tag}"].add(payload)
         else:
-            counts["tag:none"] += 1
+            matching["tag:none"].add(payload)
 
         host = _host_only(tracker_host)
         if host:
             trackers.add(host)
-            counts[f"tracker:{host}"] += 1
+            matching[f"tracker:{host}"].add(payload)
         else:
-            counts["tracker:none"] += 1
+            matching["tracker:none"].add(payload)
         if tracker_state in {"unregistered", "unavailable"}:
-            counts["tracker:error"] += 1
+            matching["tracker:error"].add(payload)
         if tracker_state == "degraded":
-            counts["tracker:warning"] += 1
+            matching["tracker:warning"].add(payload)
 
+    counts = {key: len(payload_keys) for key, payload_keys in matching.items()}
     # Rows the UI always draws must report a number even when nothing matches.
     for key in (
         "all", "downloading", "seeding", "completed", "running", "stopped", "active",
@@ -1145,7 +1150,7 @@ async def download_facets(
 
     return DownloadFacetsResponse(
         client_payloads={owner: count for owner, count in payloads},
-        counts=dict(counts),
+        counts=counts,
         categories=sorted(categories, key=str.casefold),
         tags=sorted(tag_names, key=str.casefold),
         trackers=sorted(trackers, key=str.casefold),

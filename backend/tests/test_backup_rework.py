@@ -314,13 +314,32 @@ def test_replace_media_count_includes_every_reason_the_queue_lists(recovery_env)
             db.add(bare); await db.flush()
             db.add(MovieRelease(movie_id=bare.id, raw_release_name="Bare.Movie.2020.1080p.BluRay.x264-GRP"))
             await db.commit()
-            full = await replacement_queue(db, details=False)
+            full = await replacement_queue(db)
             assert {item["reason_code"] for item in full} == {"not_watched", "no_torrent"}
             return sum(1 for item in full if item["needs_attention"])
 
     expected = asyncio.run(scenario())
     assert expected == 2
     assert client.get("/api/v1/replacements/count").json() == {"count": expected}
+
+
+def test_only_a_search_through_the_whole_list_is_reported_as_one(recovery_env):
+    from app.db import session as db_session
+    from app.models.domain import Job, JobStatus
+    from app.services.replacements import SEARCH_JOB_TYPE
+
+    client, _, _ = recovery_env
+    login_headers(client)
+
+    async def running(summary, progress):
+        async with db_session.async_session_factory() as db:
+            db.add(Job(job_type=SEARCH_JOB_TYPE, status=JobStatus.RUNNING, summary=summary, progress=progress))
+            await db.commit()
+
+    asyncio.run(running({"target_key": "movie:1"}, {"percent": 0, "target_key": "movie:1"}))
+    assert client.get("/api/v1/replacements/search").json() is None
+    asyncio.run(running({"target_key": None}, {"percent": 30, "current": 3, "total": 10}))
+    assert client.get("/api/v1/replacements/search").json()["progress"]["current"] == 3
 
 
 def test_replace_media_results_are_shared_until_something_changes(recovery_env, monkeypatch):

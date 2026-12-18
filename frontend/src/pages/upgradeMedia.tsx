@@ -7,7 +7,8 @@ import { formatAge } from '../lib/age'
 import { diffReleaseTokens } from '../lib/releaseTokens'
 import { candidateFormatReasons, shareCombinedDynamicRangeReasons, upgradeTokenReason, UPGRADE_REASON_SCORE } from '../lib/upgradeTokenReason'
 import { useSearchParams } from 'react-router-dom'
-import { upgradeSnoozed } from '../lib/upgradeTargets'
+import { upgradeSnoozed, upgradeWaiting } from '../lib/upgradeTargets'
+import { useShownSidebarCount } from '../lib/sidebarCounts'
 import { filterUpgrades, loadUpgradeFilters, saveUpgradeFilters, upgradeFilterSections, type UpgradeFilterKey, type UpgradeFilters } from '../lib/upgradeFilters'
 import { formatBytes, ReleaseResults } from '../components/ReleaseResults'
 import { ReleaseSourcePill } from '../components/ReleaseSourcePill'
@@ -500,6 +501,7 @@ export function UpgradeMediaPage() {
     resultsTarget?.mediaType === 'movies'
     && (resultsTarget.currentEdition || resultsTarget.movieHasMultipleEditions),
   )
+  useShownSidebarCount('upgrades', loading ? undefined : items.filter(upgradeWaiting).length)
   // Grouped by media folder, like New Media: a candidate is read inside the
   // folder it belongs to rather than in one flat list across every root.
   const statusCounts = useMemo(() => {

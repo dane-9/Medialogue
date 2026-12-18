@@ -9,6 +9,11 @@ export function upgradeSnoozed(item: Pick<UpgradeCandidate, 'snoozedUntil' | 'ex
   return startable && Boolean(item.snoozedUntil) && Date.parse(item.snoozedUntil!) > now
 }
 
+/** Whether an upgrade waits on a decision, as the sidebar counts them: it can be started, and has not been. */
+export function upgradeWaiting(item: Pick<UpgradeCandidate, 'snoozedUntil' | 'executionState' | 'executionEligible'>) {
+  return !item.executionState && item.executionEligible && !upgradeSnoozed(item)
+}
+
 /** Movie or show database id (not the TMDB-based resource id) → the candidate that stands for it in Upgrade Media. */
 export type UpgradeTargets = ReadonlyMap<string, string>
 
@@ -48,6 +53,6 @@ export function useUpgradeTargets(mediaType: 'movies' | 'shows') {
     }
   }, [mediaType])
   useEffect(() => { void reload() }, [reload])
-  useLiveRefresh(reload, { events: ['results.upgrades', 'upgrade.execution'], coalesceMs: 500 })
+  useLiveRefresh(reload, { events: ['results.upgrades', 'upgrade.execution'], coalesceMs: 500, pollMs: 60_000 })
   return { targets, reload }
 }

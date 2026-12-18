@@ -1024,6 +1024,9 @@ export interface paths {
          * Download Facets
          * @description Counts for every rail row, plus the category and tracker lists.
          *
+         *     A row counts payloads, as the table and its total do: cross-seeds of one
+         *     payload are one line there, so they count once here too.
+         *
          *     One query returning a few narrow columns; the counting itself is trivial in
          *     Python and avoids a separate aggregate per row of the rail.
          */
@@ -2324,7 +2327,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Current Search
+         * @description The search through the whole list running now, if any, so a page opened mid-run shows it.
+         */
+        get: operations["current_search_api_v1_replacements_search_get"];
         put?: never;
         /** Search */
         post: operations["search_api_v1_replacements_search_post"];
@@ -2998,7 +3005,9 @@ export interface paths {
          *
          *     One already submitted is being acted on, and one that cannot be submitted is
          *     not a decision to make, so neither belongs in a badge that should reach zero
-         *     once the queue has been worked through.
+         *     once the queue has been worked through. A snoozed one is decided, for now.
+         *
+         *     Counted from the list Upgrade Media shows, so the two always agree.
          */
         get: operations["count_upgrade_candidates_api_v1_upgrade_candidates_count_get"];
         put?: never;
@@ -13262,6 +13271,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    current_search_api_v1_replacements_search_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobResponse"] | null;
                 };
             };
         };

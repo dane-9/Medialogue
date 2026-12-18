@@ -7,7 +7,7 @@ import { problemsApi } from '../api/modules/problems'
 import { systemApi } from '../api/modules/system'
 import { replacementsApi } from '../api/modules/replacements'
 import { upgradesApi } from '../api/modules/upgrades'
-import { setServerNewMediaCount, useNewMediaCount } from '../lib/newMediaCount'
+import { readSidebarCount, useSidebarCount } from '../lib/sidebarCounts'
 import { jobEventChangesBadges } from '../lib/badgeRefresh'
 import { DATA_CHANGED_EVENT } from '../api/transport'
 import medialogueBanner from '../assets/medialogue-banner.png'
@@ -78,11 +78,10 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
   const [searchOpen, setSearchOpen] = useState(false)
   const [health, setHealth] = useState<HealthIndicator[]>(fallbackHealth)
   const [plexAvailable, setPlexAvailable] = useState(false)
-  const [problemCount, setProblemCount] = useState(0)
-  const newMediaCount = useNewMediaCount()
-  const [upgradeCount, setUpgradeCount] = useState(0)
-  const [replaceCount, setReplaceCount] = useState(0)
-  const newMediaCountGeneration = useRef(0)
+  const problemCount = useSidebarCount('problems')
+  const newMediaCount = useSidebarCount('newMedia')
+  const upgradeCount = useSidebarCount('upgrades')
+  const replaceCount = useSidebarCount('replace')
   const [pageTopbarHost, setPageTopbarHost] = useState<HTMLDivElement | null>(null)
   // On a narrow screen the sidebar is a drawer, opened from the topbar.
   const [navOpen, setNavOpen] = useState(false)
@@ -108,26 +107,19 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
     return () => window.removeEventListener('keydown', onKey)
   }, [navOpen])
 
-  // Job events, explicit New Media changes, route changes and the fallback poll
-  // can overlap. Only the newest request may update the badge, otherwise a
-  // slower pre-add response can restore a stale non-zero count.
-  const refreshNewMediaCount = useCallback(async () => {
-    const generation = ++newMediaCountGeneration.current
-    try {
-      const count = await discoveryApi.discoveryCount()
-      if (generation === newMediaCountGeneration.current) setServerNewMediaCount(count)
-    } catch {}
-  }, [])
+  // Each count keeps only its newest answer, and the open page's own list
+  // comes before all of them: see sidebarCounts.ts.
+  const refreshNewMediaCount = useCallback(() => readSidebarCount('newMedia', discoveryApi.discoveryCount), [])
 
   useEffect(() => {
     void refreshNewMediaCount()
   }, [location.pathname, refreshNewMediaCount])
 
-  const refreshProblemCount = () => problemsApi.problemCount('open').then((count) => setProblemCount(count)).catch(() => undefined)
-  const refreshUpgradeCount = () => upgradesApi.upgradeCandidateCount().then((value) => setUpgradeCount(value.count)).catch(() => undefined)
+  const refreshProblemCount = () => readSidebarCount('problems', () => problemsApi.problemCount('open'))
+  const refreshUpgradeCount = () => readSidebarCount('upgrades', async () => (await upgradesApi.upgradeCandidateCount()).count)
   // Replace Media items that wait on the user: lost sources to search or
   // choose for, and finished replacements awaiting a cleanup decision.
-  const refreshReplaceCount = () => replacementsApi.count().then((value) => setReplaceCount(value)).catch(() => undefined)
+  const refreshReplaceCount = () => readSidebarCount('replace', replacementsApi.count)
   const refreshHealth = () => systemApi.health().then((payload) => { if (payload.indicators?.length) setHealth(payload.indicators) }).catch(() => undefined)
   const refreshPlexAvailability = () => integrationsApi.plexConfiguration().then((configuration) => {
     setPlexAvailable(configuration.configured && configuration.enabled && configuration.token_configured)
@@ -146,7 +138,7 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
   // read, so the counts follow along; coalescing keeps that to one query every
   // few seconds however busy the stream is.
   useLiveRefresh(refreshUpgradeCount, {
-    events: ['job.status', 'upgrade.candidate', 'upgrade.execution', 'upgrade.submitted', 'upgrade.result_selected', 'results.titles'],
+    events: ['job.status', 'upgrade.candidate', 'upgrade.execution', 'upgrade.submitted', 'upgrade.result_selected', 'results.titles', 'results.upgrades'],
     when: badgeJob, coalesceMs: 2_000, pollMs: 300_000, immediate: true,
   })
   useLiveRefresh(refreshReplaceCount, {
@@ -173,6 +165,8 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
     window.addEventListener(DATA_CHANGED_EVENT, changed)
     return () => { window.clearTimeout(timer); window.removeEventListener(DATA_CHANGED_EVENT, changed) }
   }, [refreshNewMediaCount, reloadLibraries])
+  // Whether a library still has folders or titles decides what its menu allows.
+  useLiveRefresh(reloadLibraries, { events: ['job.status', 'movie.added', 'show.added'], when: badgeJob, coalesceMs: 2_000 })
   useLiveRefresh(refreshHealthAndPlex, { events: healthEvents, pollMs: 60_000, immediate: true })
 
   useEffect(() => {
@@ -183,7 +177,6 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
     return () => {
       window.removeEventListener('medialogue-new-media-changed', newMediaChangedListener)
       window.removeEventListener('medialogue-plex-configuration-changed', plexConfigurationChangedListener)
-      newMediaCountGeneration.current += 1
     }
   }, [refreshNewMediaCount])
 

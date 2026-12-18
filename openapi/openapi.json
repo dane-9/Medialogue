@@ -18698,7 +18698,7 @@
     },
     "/api/v1/downloads/facets": {
       "get": {
-        "description": "Counts for every rail row, plus the category and tracker lists.\n\nOne query returning a few narrow columns; the counting itself is trivial in\nPython and avoids a separate aggregate per row of the rail.",
+        "description": "Counts for every rail row, plus the category and tracker lists.\n\nA row counts payloads, as the table and its total do: cross-seeds of one\npayload are one line there, so they count once here too.\n\nOne query returning a few narrow columns; the counting itself is trivial in\nPython and avoids a separate aggregate per row of the rail.",
         "operationId": "download_facets_api_v1_downloads_facets_get",
         "parameters": [
           {
@@ -22661,6 +22661,34 @@
       }
     },
     "/api/v1/replacements/search": {
+      "get": {
+        "description": "The search through the whole list running now, if any, so a page opened mid-run shows it.",
+        "operationId": "current_search_api_v1_replacements_search_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/JobResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Current Search Api V1 Replacements Search Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Current Search",
+        "tags": [
+          "replacements"
+        ]
+      },
       "post": {
         "operationId": "search_api_v1_replacements_search_post",
         "requestBody": {
@@ -24811,7 +24839,7 @@
     },
     "/api/v1/upgrade-candidates/count": {
       "get": {
-        "description": "Candidates still awaiting a decision.\n\nOne already submitted is being acted on, and one that cannot be submitted is\nnot a decision to make, so neither belongs in a badge that should reach zero\nonce the queue has been worked through.",
+        "description": "Candidates still awaiting a decision.\n\nOne already submitted is being acted on, and one that cannot be submitted is\nnot a decision to make, so neither belongs in a badge that should reach zero\nonce the queue has been worked through. A snoozed one is decided, for now.\n\nCounted from the list Upgrade Media shows, so the two always agree.",
         "operationId": "count_upgrade_candidates_api_v1_upgrade_candidates_count_get",
         "responses": {
           "200": {

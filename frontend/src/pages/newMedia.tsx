@@ -13,7 +13,7 @@ import { settingsApi } from '../api/modules/settings'
 import { storageApi } from '../api/modules/storage'
 import type { Job, MediaDiscovery, QualityProfile, StorageRoot } from '../types'
 import { useFreshLoad } from '../lib/freshness'
-import { releaseNewMediaCount, setShownNewMediaCount } from '../lib/newMediaCount'
+import { useShownSidebarCount } from '../lib/sidebarCounts'
 import { useLiveRefresh } from '../lib/liveRefresh'
 import { parseJobStatusLiveEvent } from '../validation/liveEvents'
 import { CUSTOM_EDITION, EditionDraft, MIXED_PROFILE, Page, THEATRICAL_EDITION, TMDBCandidate, defaultProfileLabel, editionChoices, editionUpdate, libraryListEvents, tmdbPosterUrl, useLiveLibraryRefresh } from './shared'
@@ -154,8 +154,7 @@ export function NewMediaPage() {
   const actionableItems = useMemo(() => items.filter((item) => item.exists), [items])
 
   // The sidebar shows the length of this list, not a count of its own.
-  useEffect(() => { if (!loading) setShownNewMediaCount(actionableItems.length) }, [loading, actionableItems.length])
-  useEffect(() => releaseNewMediaCount, [])
+  useShownSidebarCount('newMedia', loading ? undefined : actionableItems.length)
 
   useEffect(() => {
     if (!selectedId) return

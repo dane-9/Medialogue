@@ -74,16 +74,18 @@ export function TorrentArchiveSection() {
   const [health, setHealth] = useState<{ status?: string; path?: string; writable?: boolean; archived?: number; tracked?: number; missing_or_failed?: number; message?: string }>({ status: 'unknown' })
   const [busy, setBusy] = useState(false)
 
-  const load = async () => {
-    setLoading(true)
+  const load = async (quiet = false) => {
+    if (!quiet) setLoading(true)
     try {
       // Only the "no torrent" gaps are listed; the counts still cover everything.
       const [archive, archiveHealth, nextCoverage] = await Promise.all([downloadsApi.torrentArchive(), downloadsApi.torrentArchiveHealth(), backupsApi.coverage('no_torrent')])
       setItems((current) => reuseUnchanged(current, archive)); setHealth(archiveHealth); setCoverage(nextCoverage); setError('')
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load the torrent archive.') }
-    finally { setLoading(false) }
+    } catch (reason) { if (!quiet) setError(reason instanceof Error ? reason.message : 'Could not load the torrent archive.') }
+    finally { if (!quiet) setLoading(false) }
   }
   useEffect(() => { void load() }, [])
+  // Torrents are archived and removed while the page is open.
+  useLiveRefresh(() => load(true), { events: ['torrent.archived', 'torrent.archive_failed', 'torrent.removed', 'torrent.reappeared'], coalesceMs: 2_000, pollMs: 60_000 })
 
   const retryArchive = async (item: TorrentArchiveItem) => {
     setBusy(true); setMessage('')
@@ -122,8 +124,8 @@ export function TorrentArchiveSection() {
       note={[
         health.status === 'healthy' ? undefined : `Archive folder ${health.status === 'unavailable' ? 'unavailable' : 'needs attention'}`,
         coverage ? `${coverage.protected.toLocaleString()} / ${coverage.total.toLocaleString()} library releases restorable` : undefined,
-        `${(health.archived ?? items.filter((item) => item.archiveState === 'archived').length).toLocaleString()} archived`,
-        `${(health.missing_or_failed ?? items.filter((item) => item.archiveState !== 'archived').length).toLocaleString()} not archived`,
+        `${items.filter((item) => item.archiveVerified).length.toLocaleString()} archived`,
+        `${items.filter((item) => !item.archiveVerified).length.toLocaleString()} not archived`,
         health.path ?? '/torrent-archive',
       ].filter(Boolean).join(' · ')}
       action={<div className="search-field compact"><Icon name="search" size={14} /><Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter archive…" /></div>}>

@@ -30,6 +30,6 @@ export function useReplaceTargets(mediaType: 'movies' | 'shows') {
     catch { /* The marks are a hint; the library still works without them. */ }
   }, [mediaType])
   useEffect(() => { void reload() }, [reload])
-  useLiveRefresh(reload, { events: ['results.queue', 'replacement.finished', 'upgrade.execution'], coalesceMs: 800 })
+  useLiveRefresh(reload, { events: ['results.queue', 'replacement.finished', 'upgrade.execution'], coalesceMs: 800, pollMs: 60_000 })
   return targets
 }

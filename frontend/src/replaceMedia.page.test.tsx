@@ -5,19 +5,20 @@ import type { ReplacementItem } from './api/modules/replacements'
 import { installLiveEvents, renderPage } from './test/pageHarness'
 
 const { api, stub } = vi.hoisted(() => ({
-  api: { queue: vi.fn(), downloadClients: vi.fn() },
+  api: { queue: vi.fn(), currentSearch: vi.fn(), downloadClients: vi.fn() },
   // Every API call the test does not name resolves to nothing.
   stub: (known: Record<string, unknown>) => new Proxy(known, {
     get: (target, key) => (key in target ? target[key as string] : vi.fn().mockResolvedValue(undefined)),
   }),
 }))
-vi.mock('./api/modules/replacements', () => ({ replacementsApi: stub({ queue: api.queue }) }))
+vi.mock('./api/modules/replacements', () => ({ replacementsApi: stub({ queue: api.queue, currentSearch: api.currentSearch }) }))
 vi.mock('./api/modules/integrations', () => ({ integrationsApi: { downloadClients: api.downloadClients } }))
 vi.mock('./api/modules/upgrades', () => ({ upgradesApi: stub({}) }))
 vi.mock('./api/modules/system', () => ({ systemApi: stub({}) }))
 
 import ReplaceMediaPage from './ReplaceMediaPage'
 import { clearListCache } from './lib/listCache'
+import { useSidebarCount } from './lib/sidebarCounts'
 
 function item(overrides: Partial<ReplacementItem> = {}): ReplacementItem {
   return {
@@ -43,11 +44,31 @@ beforeEach(() => {
   live = installLiveEvents()
   try { window.localStorage.clear() } catch { /* jsdom always has storage */ }
   api.queue.mockResolvedValue({ items: [item()] })
+  api.currentSearch.mockResolvedValue(null)
   api.downloadClients.mockResolvedValue([])
 })
 afterEach(() => { clearListCache(); cleanup(); live.uninstall(); vi.clearAllMocks() })
 
 describe('Replace Media page', () => {
+  it('gives the sidebar the number waiting in its own list', async () => {
+    const Badge = () => <output data-testid="badge">{useSidebarCount('replace')}</output>
+    api.queue.mockResolvedValue({ items: [item({ needs_attention: true }), item({ target_key: 'movie:2', tab: 'dismissed' })] })
+    renderPage(<><ReplaceMediaPage /><Badge /></>, '/replace-media')
+    await waitFor(() => expect(screen.getByTestId('badge').textContent).toBe('1'))
+  })
+
+  it('shows a search already running, and is not misled by a search for one title', async () => {
+    api.currentSearch.mockResolvedValue({ percent: 30, current: 3, total: 10 })
+    renderPage(<ReplaceMediaPage />, '/replace-media')
+    expect(await screen.findByText(/Searching titles · 3 of 10/)).toBeTruthy()
+    const one = jobStatus('running')
+    act(() => live.emit('job.status', { ...one, data: { ...one.data, progress: { percent: 90, current: 1, total: 1, target_key: 'movie:1' } } }))
+    expect(screen.getByText(/Searching titles · 3 of 10/)).toBeTruthy()
+    const all = jobStatus('running')
+    act(() => live.emit('job.status', { ...all, data: { ...all.data, progress: { percent: 40, current: 4, total: 10 } } }))
+    expect(await screen.findByText(/Searching titles · 4 of 10/)).toBeTruthy()
+  })
+
   it('lists a title whose source was lost', async () => {
     renderPage(<ReplaceMediaPage />, '/replace-media')
     await waitFor(() => expect(text()).toContain('Inception'))

@@ -27,6 +27,7 @@ vi.mock('../api/modules/settings', () => ({
 
 import { UpgradeMediaPage } from './upgradeMedia'
 import { clearListCache } from '../lib/listCache'
+import { useSidebarCount } from '../lib/sidebarCounts'
 
 function candidate(overrides: Partial<UpgradeCandidate> = {}): UpgradeCandidate {
   return {
@@ -59,6 +60,18 @@ beforeEach(() => {
 afterEach(() => { clearListCache(); cleanup(); live.uninstall(); vi.clearAllMocks() })
 
 describe('Upgrade Media page', () => {
+  it('gives the sidebar the number of upgrades waiting in its own list', async () => {
+    const Badge = () => <output data-testid="badge">{useSidebarCount('upgrades')}</output>
+    // The server's count is of another moment.
+    api.upgradeCandidateCount.mockResolvedValue({ count: 9, readOnlyRoots: [] })
+    api.upgradeCandidates.mockResolvedValue([candidate(), candidate({ id: 'cand-2' }), candidate({ id: 'cand-3', executionState: 'downloading' }), candidate({ id: 'cand-4', executionEligible: false })])
+    renderPage(<><UpgradeMediaPage /><Badge /></>, '/upgrade-media')
+    await waitFor(() => expect(screen.getByTestId('badge').textContent).toBe('2'))
+    api.upgradeCandidates.mockResolvedValue([candidate()])
+    live.emit('results.upgrades')
+    await waitFor(() => expect(screen.getByTestId('badge').textContent).toBe('1'), { timeout: 3000 })
+  })
+
   it('lists a ready upgrade with the release it would replace', async () => {
     renderPage(<UpgradeMediaPage />, '/upgrade-media')
     await waitFor(() => expect(text()).toContain('Inception'))

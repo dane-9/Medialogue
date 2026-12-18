@@ -389,17 +389,20 @@ export function DownloadsPage() {
   // Only the newest read reaches the table: switching filter, sort or page
   // quickly could otherwise leave an older view's rows on screen.
   const fresh = useFreshLoad()
-  const load = async (showLoading = true) => {
+  // The filter counts are read and shown together with the rows, so a total and
+  // its filter never disagree. A new view shows its rows without waiting.
+  const load = async (showLoading = true, withCounts = true) => {
     if (showLoading) setLoading(true)
     const key = viewKey()
     try {
-      const shown = await fresh(() => downloadsApi.downloads({
+      const shown = await fresh(() => Promise.all([downloadsApi.downloads({
         clientId: activeClientRef.current,
         filters: activeFiltersRef.current,
         sort: sortRef.current.key,
         direction: sortRef.current.direction,
         page: pageRef.current,
-      }), (payload) => {
+      }), withCounts ? readFacets().catch(() => null) : null]), ([payload, counts]) => {
+      if (counts) showFacets(counts)
       rememberList(key, [{ items: payload.items, total: payload.total, pages: payload.pages }])
       setItems(payload.items)
       setTotal(payload.total)
@@ -431,7 +434,6 @@ export function DownloadsPage() {
   // Live updates without re-reading the page on every tick: progress events
   // patch rows in place, structural events trigger one debounced reload, and
   // a slow timer picks up speeds/ETA (which events do not carry).
-  const refreshFacetsRef = useRef<() => Promise<void>>(async () => undefined)
   useLiveEvent(['download.progress'], (event) => {
     let payload: { data?: { torrent_id?: unknown; client_id?: unknown; state?: unknown; progress?: unknown } }
     try { payload = JSON.parse(event.data) } catch { return }
@@ -446,9 +448,7 @@ export function DownloadsPage() {
         : item
     )))
   })
-  useLiveRefresh(() => Promise.all([load(false), refreshFacetsRef.current()]), { events: structuralDownloadEvents, coalesceMs: 1000 })
-  useLiveRefresh(() => load(false), { pollMs: 10_000, refreshOnVisible: false })
-  useLiveRefresh(() => refreshFacetsRef.current(), { pollMs: 30_000, refreshOnVisible: false })
+  useLiveRefresh(() => load(false), { events: structuralDownloadEvents, coalesceMs: 1000, pollMs: 10_000 })
 
   // Fall back to the first configured client when the stored one is gone.
   const activeClientId = clients.some((client) => client.id === clientId) ? clientId : clients[0]?.id ?? ''
@@ -487,26 +487,31 @@ export function DownloadsPage() {
       setLoading(true)
     }
     shownClientRef.current = activeClientId
-    void load(false)
+    void load(false, false)
   }, [activeClientId, activeFilters.join('|'), sort.key, sort.direction, page])
+  // Counts for the client shown. Reads can overlap: the newest one asked wins.
   const freshFacets = useFreshLoad()
-  const refreshFacets = async () => {
+  const facetReads = useRef({ asked: 0, shown: 0 })
+  const readFacets = async () => {
+    const order = ++facetReads.current.asked
     const key = `downloadFacets:${activeClientRef.current}`
-    try {
-      await freshFacets(() => downloadsApi.downloadFacets(activeClientRef.current), (payload) => {
-      const next = { counts: payload.counts, clientPayloads: payload.client_payloads, categories: payload.categories, tags: payload.tags, trackers: payload.trackers }
-      rememberList(key, [next])
-      setFacets(next)
-      }, key)
-    } catch { if (key === `downloadFacets:${activeClientRef.current}`) setFacets({ counts: {}, categories: [], tags: [], trackers: [] }) }
+    const payload = await downloadsApi.downloadFacets(activeClientRef.current)
+    return { order, key, next: { counts: payload.counts, clientPayloads: payload.client_payloads, categories: payload.categories, tags: payload.tags, trackers: payload.trackers } }
   }
-  refreshFacetsRef.current = refreshFacets
-  // Counts follow the client and structural changes, not every row refresh.
+  const showFacets = ({ order, key, next }: Awaited<ReturnType<typeof readFacets>>) => {
+    rememberList(key, [next])
+    if (order < facetReads.current.shown || key !== `downloadFacets:${activeClientRef.current}`) return
+    facetReads.current.shown = order
+    setFacets(next)
+  }
   useLayoutEffect(() => {
     const remembered = cachedList<typeof facets>(`downloadFacets:${activeClientRef.current}`)?.[0]
     setFacets((current) => remembered ?? { counts: {}, clientPayloads: current.clientPayloads, categories: [], tags: [], trackers: [] })
-    void refreshFacets()
   }, [activeClientId])
+  useLayoutEffect(() => {
+    // A failed read leaves the counts shown; the next poll reads them again.
+    void freshFacets(readFacets, showFacets, `downloadFacets:${activeClientRef.current}`).catch(() => undefined)
+  }, [activeClientId, activeFilters.join('|')])
   // A narrower filter can leave the current page past the end of the results.
   useEffect(() => { if (pages > 0 && page > pages) setPage(1) }, [pages, page])
 
@@ -600,7 +605,6 @@ export function DownloadsPage() {
       // The endpoint refreshes the affected rows before responding, so this
       // reload shows the new state rather than waiting for the next poll.
       await load(false)
-      await refreshFacets()
     } catch (reason) { setActionNotice(failed(reason, 'Could not apply the action.')) }
     finally { setActionBusy(false) }
   }
@@ -635,7 +639,6 @@ export function DownloadsPage() {
         setSelected(new Set())
         setActionNotice({ tone, text })
         void load(false)
-        void refreshFacets()
       }}
     />}
     <div className="downloads-layout">

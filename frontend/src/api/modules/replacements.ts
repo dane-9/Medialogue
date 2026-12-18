@@ -17,6 +17,11 @@ export const replacementsApi = {
   /** Keep a hand-picked release for a title whose search kept none. */
   pick: async (targetKey: string, resultId: string) =>
     (await openApiData(openApiClient.POST('/api/v1/replacements/pick', { body: { target_key: targetKey, result_id: resultId } }))).candidate_id,
+  /** How far the search through the whole list running now is, if there is one. */
+  currentSearch: async () => {
+    const job = await openApiData(openApiClient.GET('/api/v1/replacements/search'))
+    return job ? job.progress : null
+  },
   search: (targetKey?: string) => openApiData(openApiClient.POST('/api/v1/replacements/search', { body: { target_key: targetKey ?? null } })),
   review: (targets: { target_key: string; reason: NonNullable<ReplacementItem['reason_code']> }[], action: 'ignore' | 'restore') =>
     openApiData(openApiClient.POST('/api/v1/replacements/review', { body: { targets, action } })),

@@ -15,7 +15,7 @@ from app.core.errors import AppError
 from app.db.session import get_db, release_connection
 from app.models.auth import AdminUser
 from app.models.domain import Job, JobStatus, ReplacementReview, Torrent, UpgradeCandidate
-from app.schemas.jobs import JobAcceptedResponse
+from app.schemas.jobs import JobAcceptedResponse, JobResponse
 from app.schemas.replacements import (
     ReplacementCountResponse,
     ReplacementFinishResponse,
@@ -76,8 +76,17 @@ async def count(_: AdminUser = Depends(require_admin), db: AsyncSession = Depend
 
     await release_connection(db)
     return ReplacementCountResponse(count=sum(
-        1 for item in await replacement_queue(db, details=False) if item["needs_attention"]
+        1 for item in await replacement_queue(db) if item["needs_attention"]
     ))
+
+
+@router.get("/search", response_model=JobResponse | None)
+async def current_search(_: AdminUser = Depends(require_admin), db: AsyncSession = Depends(get_db)) -> Job | None:
+    """The search through the whole list running now, if any, so a page opened mid-run shows it."""
+
+    running = (await db.scalars(select(Job).where(Job.job_type == SEARCH_JOB_TYPE,
+        Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING])).order_by(Job.created_at.desc()))).all()
+    return next((job for job in running if not (job.summary or {}).get("target_key")), None)
 
 
 @router.post("/search", response_model=JobAcceptedResponse, status_code=202)

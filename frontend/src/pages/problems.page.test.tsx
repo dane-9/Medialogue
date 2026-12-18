@@ -21,6 +21,7 @@ vi.mock('../api/modules/integrations', () => ({ integrationsApi: { plexConfigura
 vi.mock('../api/modules/system', () => ({ systemApi: { waitForJobs: vi.fn() } }))
 
 import { ProblemsPage } from './problems'
+import { useSidebarCount } from '../lib/sidebarCounts'
 
 function problem(overrides: Partial<Problem>): Problem {
   return {
@@ -46,6 +47,22 @@ beforeEach(() => {
 afterEach(() => { cleanup(); live.uninstall(); vi.clearAllMocks() })
 
 describe('Problems page', () => {
+  it('gives the sidebar the count its own list was read with', async () => {
+    const Badge = () => <output data-testid="badge">{useSidebarCount('problems')}</output>
+    api.problemsPage.mockResolvedValue({ items: [problem({ id: 'a' }), problem({ id: 'b' })], total: 2, pages: 1, page: 1, pageSize: 100 })
+    api.problemSummary.mockResolvedValue({ open: 2, suppressed: 0, workflows: {} })
+    api.movie.mockResolvedValue(undefined)
+    renderPage(<><ProblemsPage /><Badge /></>, '/problems')
+    expect(await screen.findByText('Showing 2 of 2')).toBeTruthy()
+    expect(screen.getByTestId('badge').textContent).toBe('2')
+
+    api.problemsPage.mockResolvedValue({ items: [problem({ id: 'b' })], total: 1, pages: 1, page: 1, pageSize: 100 })
+    api.problemSummary.mockResolvedValue({ open: 1, suppressed: 0, workflows: {} })
+    live.emit('problem.resolved')
+    expect(await screen.findByText('Showing 1 of 1')).toBeTruthy()
+    expect(screen.getByTestId('badge').textContent).toBe('1')
+  })
+
   it('lets the administrator choose which missing release a download replaces', async () => {
     api.problemsPage.mockResolvedValue({ items: [problem({ details: { candidate_release_ids: ['r-imax', 'r-ext'], path: '/movies/Inception.2010.Directors.Cut' } })], total: 1, pages: 1, page: 1, pageSize: 100 })
     api.movie.mockResolvedValue({ id: 'movie-1', title: 'Inception', year: 2010, releasesDetail: [release('r-imax', 'IMAX'), release('r-ext', 'Extended Cut'), release('r-current', 'Theatrical')] } as unknown as Movie)
