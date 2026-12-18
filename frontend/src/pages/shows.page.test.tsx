@@ -70,6 +70,13 @@ describe('Show page', () => {
     expect(container.querySelector('.episode-file-name')).toBeNull()
   })
 
+  it('names seasons by their number, not their own title', async () => {
+    api.show.mockResolvedValue({ ...andor, seasonDetail: [{ ...season(4, [episode(4, 1, 'Monsters Among Us', [])]), title: 'Freak Show' }] })
+    renderPage(<ShowDetailPage id="andor" />)
+    expect(await screen.findByRole('tab', { name: /^Season 4/ })).toBeTruthy()
+    expect(screen.queryByText(/Freak Show/)).toBeNull()
+  })
+
   it('does not call episodes that are not out yet missing', async () => {
     const soon = { ...episode(3, 1, 'TBA', []), airDate: undefined, status: 'Unreleased' }
     api.show.mockResolvedValue({ ...andor, seasonDetail: [...andor.seasonDetail, { ...season(3, [soon]), episodeCount: 0, missingCount: 0, unreleasedCount: 1 }] })

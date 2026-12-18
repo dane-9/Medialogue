@@ -38,7 +38,8 @@ import { useUpgradeChecks, type UpgradeCheckState } from '../lib/upgradeChecks'
 import { useReplaceTargets } from '../lib/replaceTargets'
 import { TitleMarks } from '../components/TitleMarks'
 
-const seasonName = (season: Season) => season.title || (season.seasonNumber === 0 ? 'Specials' : `Season ${season.seasonNumber}`)
+/** By number, not by its own name ("Freak Show"), which does not say which season it is. */
+const seasonName = (season: Season) => season.seasonNumber === 0 ? 'Specials' : `Season ${season.seasonNumber}`
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path
 
 export function ShowsPage({ library }: { library?: Library } = {}) {
