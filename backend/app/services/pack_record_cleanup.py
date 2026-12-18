@@ -28,6 +28,7 @@ from app.models.domain import (
     Problem,
     ReleaseScope,
     ReleaseState,
+    Season,
     Show,
     ShowRelease,
     ShowReleaseTorrent,
@@ -56,22 +57,29 @@ class PackLeftovers:
     leftovers: list[UUID] = field(default_factory=list)
 
 
-async def _referenced_release_ids(db: AsyncSession) -> set[str]:
+async def _referenced_release_ids(db: AsyncSession, *, by_waiting_upgrades: bool = True) -> set[str]:
     """Releases that upgrades or Problems still point to; those are never removed."""
 
     referenced: set[str] = set()
-    for current, incoming in (await db.execute(
-        select(UpgradeCandidate.current_release_ids, UpgradeCandidate.incoming_release_ids)
+    for current, incoming, state in (await db.execute(
+        select(UpgradeCandidate.current_release_ids, UpgradeCandidate.incoming_release_ids, UpgradeCandidate.execution_state)
     )).all():
-        referenced.update(str(value) for value in [*(current or []), *(incoming or [])])
+        referenced.update(str(value) for value in incoming or [])
+        if by_waiting_upgrades or state is not None:
+            referenced.update(str(value) for value in current or [])
     referenced.update(str(value) for value in (await db.scalars(
         select(Problem.entity_id).where(Problem.entity_type == "show_release", Problem.entity_id.is_not(None))
     )).all())
     return referenced
 
 
-async def find_pack_leftovers(db: AsyncSession, show_ids: Iterable[UUID] | None = None) -> list[PackLeftovers]:
-    """Every season pack that has leftover records, with the record that stays."""
+async def find_pack_leftovers(
+    db: AsyncSession, show_ids: Iterable[UUID] | None = None, *, of_waiting_upgrades: bool = False
+) -> list[PackLeftovers]:
+    """Every season pack that has leftover records, with the record that stays.
+
+    ``of_waiting_upgrades`` includes records an upgrade nobody has started points to.
+    """
 
     query = (
         select(ShowRelease, Show.title)
@@ -106,7 +114,7 @@ async def find_pack_leftovers(db: AsyncSession, show_ids: Iterable[UUID] | None 
     in_use = mapped | set((await db.scalars(
         select(MediaDirectory.show_release_id).where(MediaDirectory.show_release_id.in_(of_shows))
     )).all())
-    referenced = await _referenced_release_ids(db)
+    referenced = await _referenced_release_ids(db, by_waiting_upgrades=not of_waiting_upgrades)
     attached: dict[UUID, set[UUID]] = {}
     arriving: set[UUID] = set()
     for release_id, torrent_id, association in (await db.execute(
@@ -138,6 +146,31 @@ async def find_pack_leftovers(db: AsyncSession, show_ids: Iterable[UUID] | None 
                 by_keeper[keeper.id].leftovers.append(release.id)
         found.extend(item for item in by_keeper.values() if item.leftovers)
     return found
+
+
+async def repoint_waiting_upgrades(db: AsyncSession) -> int:
+    """Point upgrades nobody has started from a leftover to the record that has the files.
+
+    On a leftover an upgrade has no media folder and is refused when started.
+    """
+
+    waiting = (await db.execute(
+        select(UpgradeCandidate, Season.show_id)
+        .join(Season, Season.id == UpgradeCandidate.season_id)
+        .where(UpgradeCandidate.execution_state.is_(None))
+    )).all()
+    if not waiting:
+        return 0
+    found = await find_pack_leftovers(db, {show_id for _row, show_id in waiting}, of_waiting_upgrades=True)
+    kept = {str(gone): str(item.keep) for item in found for gone in item.leftovers}
+    changed = 0
+    for row, _show_id in waiting:
+        current = [str(value) for value in row.current_release_ids or []]
+        wanted = list(dict.fromkeys(kept.get(value, value) for value in current))
+        if wanted != current:
+            row.current_release_ids = wanted
+            changed += 1
+    return changed
 
 
 async def _carry_over(db: AsyncSession, keeper: ShowRelease, leftovers: list[ShowRelease]) -> None:

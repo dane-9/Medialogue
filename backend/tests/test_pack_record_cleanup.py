@@ -16,7 +16,7 @@ from app.models.domain import (
     Torrent, UpgradeCandidate,
 )
 from app.services import pack_record_cleanup
-from app.services.pack_record_cleanup import find_pack_leftovers, remove_pack_leftovers
+from app.services.pack_record_cleanup import find_pack_leftovers, remove_pack_leftovers, repoint_waiting_upgrades
 
 START = datetime(2026, 12, 1, tzinfo=timezone.utc)
 PACK = "Dollface.S01.1080p.WEB-DL-HONE"
@@ -215,5 +215,30 @@ def test_only_the_newest_copy_of_each_file_name_stays(database, monkeypatch):
         assert await pack_record_cleanup.remove_name_copies() == 10
         async with db_session.async_session_factory() as db:
             assert set((await db.scalars(select(ParseEvidence.id))).all()) == stay
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("state", "moved"), [(None, True), ("downloading", False)])
+def test_a_waiting_upgrade_moves_from_a_leftover_to_the_record_with_the_files(database, state, moved):
+    """Upgrade Media listed it under "Unknown folder", and starting it was refused."""
+
+    async def scenario():
+        async with db_session.async_session_factory() as db:
+            made = await seed(db)
+            leftover = await made["release"](made["a"])
+            keeper = await made["release"](made["a"])
+            await made["file"](keeper, "/shows/Dollface")
+            row = UpgradeCandidate(
+                target_key="show-season:1", media_type=MediaType.SHOWS, season_id=made["season"].id, execution_state=state,
+                current_release_ids=[str(leftover.id)], current_release_name=PACK, title="Better", guid="g", indexer_name="Tracker",
+            )
+            db.add(row)
+            await db.flush()
+            assert await repoint_waiting_upgrades(db) == int(moved)
+            await db.commit()
+            await db.refresh(row)
+            assert row.current_release_ids == [str(keeper.id if moved else leftover.id)]
+            assert await repoint_waiting_upgrades(db) == 0
 
     asyncio.run(scenario())
