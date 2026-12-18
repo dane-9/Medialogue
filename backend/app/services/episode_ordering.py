@@ -83,6 +83,30 @@ def best_ordering(
     return best if score_ordering(observed, best) >= current_score + margin else None
 
 
+async def _with_mapped_numbers(db, show_id, observed: dict[int, set[int]]) -> dict[int, set[int]]:
+    """``observed`` plus the number of every episode the show already has a file for.
+
+    One folder is checked at a time, but an ordering renumbers the whole show.
+    Judged by one season's files alone, an ordering that gains that season an
+    episode would win while breaking the others.
+    """
+    from sqlalchemy import select
+
+    from app.models.domain import Episode, EpisodeMediaMap, MediaFile
+
+    merged = {season: set(numbers) for season, numbers in observed.items()}
+    rows = await db.execute(
+        select(Episode.season_number, Episode.episode_number)
+        .join(EpisodeMediaMap, EpisodeMediaMap.episode_id == Episode.id)
+        .join(MediaFile, MediaFile.id == EpisodeMediaMap.media_file_id)
+        .where(Episode.show_id == show_id, MediaFile.exists.is_(True))
+        .distinct()
+    )
+    for season, number in rows:
+        merged.setdefault(season, set()).add(number)
+    return merged
+
+
 async def auto_select_episode_ordering(
     db,
     show,
@@ -115,6 +139,7 @@ async def auto_select_episode_ordering(
     # SAVEPOINT belongs to a caller that may still roll it back: leave that be.
     if not db.in_nested_transaction():
         await db.commit()
+    observed = await _with_mapped_numbers(db, show.id, observed)
     client = (client_factory or tmdb_service.TMDBClient)(configuration.api_key)
     try:
         details = await client.get_show(show.tmdb_id)

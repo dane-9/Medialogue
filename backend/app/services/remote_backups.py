@@ -43,6 +43,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from app.core.config import application_secret_path, get_settings
 from app.core.errors import AppError
 from app.core.integration_config import get_integration_config_store
+from app.core.tls import shared_ssl_context
 from app.db import session as db_session
 from app.models.domain import Job, JobStatus
 from app.services.jobs import update_job
@@ -313,7 +314,7 @@ async def begin_device_sign_in(admin_id: str) -> dict:
     client_id, _, source = client_credentials()
     if not source:
         raise AppError("DRIVE_SETUP_REQUIRED", "Add the Google OAuth client ID and secret first.", status_code=409)
-    async with httpx.AsyncClient(timeout=30) as client:
+    async with httpx.AsyncClient(timeout=30, verify=shared_ssl_context()) as client:
         try:
             response = await client.post(DEVICE_CODE, data={"client_id": client_id, "scope": SCOPE})
         except httpx.HTTPError:
@@ -345,7 +346,7 @@ async def check_device_sign_in(admin_id: str) -> str:
     if saved.get("device_next_poll", 0) > time.time():
         return "pending"  # Google asks for its interval between polls.
     client_id, client_secret, _ = client_credentials(saved)
-    async with httpx.AsyncClient(timeout=30) as client:
+    async with httpx.AsyncClient(timeout=30, verify=shared_ssl_context()) as client:
         try:
             response = await client.post(TOKEN, data={"client_id": client_id, "client_secret": client_secret,
                                                       "device_code": saved["device_code"], "grant_type": DEVICE_GRANT})
@@ -379,7 +380,7 @@ async def access_token() -> str:
     if not saved.get("refresh_token"):
         raise AppError("DRIVE_NOT_CONNECTED", "Connect Google Drive first.", status_code=409)
     client_id, client_secret, _ = client_credentials(saved)
-    async with httpx.AsyncClient(timeout=30) as client:
+    async with httpx.AsyncClient(timeout=30, verify=shared_ssl_context()) as client:
         response = await client.post(TOKEN, data={"grant_type": "refresh_token",
             "refresh_token": saved["refresh_token"], "client_id": client_id, "client_secret": client_secret})
     if response.status_code != 200:
@@ -396,7 +397,7 @@ class DriveMissing(Exception):
 
 class DriveBackups:
     def __init__(self, token: str):
-        self.client = httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=60)
+        self.client = httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=60, verify=shared_ssl_context())
 
     async def close(self):
         await self.client.aclose()
@@ -567,6 +568,22 @@ def _local_files(kind: str) -> list[Path]:
     )
 
 
+def _changed_files(mirror: dict[str, dict]) -> tuple[list[tuple[str, Path, os.stat_result]], int]:
+    """Files whose size or date differs from what Drive has, and how many do not."""
+
+    work: list[tuple[str, Path, os.stat_result]] = []
+    unchanged = 0
+    for kind in MIRRORED:
+        for path in _local_files(kind):
+            stat = path.stat()
+            entry = mirror.get(f"{kind}/{path.name}")
+            if entry and entry.get("size") == stat.st_size and entry.get("mtime") == stat.st_mtime_ns:
+                unchanged += 1
+            else:
+                work.append((kind, path, stat))
+    return work, unchanged
+
+
 def _fingerprint(kind: str, data: bytes) -> str:
     """What decides whether a file must go up again.
 
@@ -615,16 +632,8 @@ async def mirror_archive(drive: DriveBackups, state: dict, folders: dict[str, st
             pass
         del mirror[key]
         removed += 1
-    work: list[tuple[str, Path, os.stat_result]] = []
-    unchanged = 0
-    for kind in MIRRORED:
-        for path in _local_files(kind):
-            stat = path.stat()
-            entry = mirror.get(f"{kind}/{path.name}")
-            if entry and entry.get("size") == stat.st_size and entry.get("mtime") == stat.st_mtime_ns:
-                unchanged += 1
-                continue
-            work.append((kind, path, stat))
+    # Thousands of files to look at, so not where every page waits for it.
+    work, unchanged = await asyncio.to_thread(_changed_files, mirror)
 
     counts = {"uploaded": 0, "updated": 0, "unchanged": unchanged, "failed": 0}
     errors: list[str] = []

@@ -8,6 +8,7 @@ from xml.etree import ElementTree
 import httpx
 
 from app.core.identity import normalize_identity_title
+from app.core.tls import shared_ssl_context
 
 
 class PlexError(RuntimeError):
@@ -142,6 +143,7 @@ class PlexClient:
             headers={"X-Plex-Token": token, "Accept": "application/xml"},
             timeout=timeout,
             transport=transport,
+            verify=shared_ssl_context(),
         )
 
     async def close(self) -> None:

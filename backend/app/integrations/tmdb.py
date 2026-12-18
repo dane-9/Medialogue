@@ -6,6 +6,8 @@ from datetime import date
 import httpx
 from pydantic import TypeAdapter, ValidationError
 
+from app.core.tls import shared_ssl_context
+
 
 class TMDBError(RuntimeError):
     pass
@@ -130,6 +132,7 @@ class TMDBClient:
             headers={"Accept": "application/json"},
             timeout=timeout,
             transport=transport,
+            verify=shared_ssl_context(),
         )
 
     async def close(self) -> None:

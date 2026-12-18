@@ -35,6 +35,7 @@ from app.models.domain import (
     UpgradeCandidate,
     UpgradeSearchMark,
 )
+from app.core.cooperate import pause_every
 from app.core.identity import release_title_matches
 from app.parser import parse_release
 from app.services.builtin_formats import BANNED_RELEASE_GROUP, BANNED_RELEASE_GROUPS_FORMAT, RELEASE_GROUP_FORMAT
@@ -1066,7 +1067,8 @@ async def evaluate_results(
         target_entity_id=target.movie_id if target.media_type == MediaType.MOVIES else target.season_id,
     )
     for indexer, results in answered:
-        for result in results:
+        for index, result in enumerate(results):
+            await pause_every(index, 10)
             scored = _score_candidate(target=target, profile=profile, formats=formats, indexer=indexer, result=result)
             blocked = next(
                 (

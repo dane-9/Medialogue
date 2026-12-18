@@ -5,6 +5,8 @@ from typing import Literal
 
 import httpx
 
+from app.core.tls import shared_ssl_context
+
 
 @dataclass(frozen=True, slots=True)
 class PlexExternalRating:
@@ -37,6 +39,7 @@ class PlexDiscoverClient:
             },
             timeout=timeout,
             transport=transport,
+            verify=shared_ssl_context(),
         )
 
     async def close(self) -> None:

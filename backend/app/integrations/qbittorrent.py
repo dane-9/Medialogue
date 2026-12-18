@@ -13,6 +13,8 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, ValidationInfo, field_validator
 
+from app.core.tls import shared_ssl_context
+
 logger = logging.getLogger(__name__)
 
 
@@ -532,6 +534,7 @@ def _shared_session(base_url: str, username: str, password: str, timeout: float)
         httpx.AsyncClient(
             base_url=base_url,
             timeout=timeout,
+            verify=shared_ssl_context(),
             limits=httpx.Limits(max_connections=8, max_keepalive_connections=4, keepalive_expiry=5.0),
         ),
         shared=True,
@@ -576,7 +579,7 @@ class QBittorrentClient:
         # session; production adapters share one per client.
         session = None if transport is not None else _shared_session(normalized, username, password, timeout)
         self._session = session or _Session(
-            httpx.AsyncClient(base_url=normalized, timeout=timeout, transport=transport),
+            httpx.AsyncClient(base_url=normalized, timeout=timeout, transport=transport, verify=shared_ssl_context()),
             shared=False,
         )
 

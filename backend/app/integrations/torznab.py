@@ -7,6 +7,7 @@ from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 import httpx
 
+from app.core.tls import shared_ssl_context
 from app.parser.iso_languages import resolve_languages
 
 TORZNAB_NS = "http://torznab.com/schemas/2015/feed"
@@ -64,6 +65,7 @@ class TorznabClient:
             base_url=self._base_url,
             timeout=timeout,
             transport=transport,
+            verify=shared_ssl_context(),
             follow_redirects=False,
         )
 

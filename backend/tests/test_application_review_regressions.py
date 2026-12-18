@@ -169,3 +169,61 @@ async def test_missing_directory_checks_other_episode_copies(db, other_copy):
         await db.flush()
     assert not files[0].exists
     assert episode.presence_state == (PresenceState.PRESENT if other_copy else PresenceState.MISSING)
+
+
+async def test_an_ordering_without_one_episode_keeps_it_at_the_end_of_its_season(db, monkeypatch):
+    """Married... with Children: the next episode takes the number of the one left out."""
+
+    show, first = await seed_episode(db)
+    left_out = Episode(show_id=show.id, season_id=first.season_id, season_number=1, episode_number=2, tmdb_id=2)
+    third = Episode(show_id=show.id, season_id=first.season_id, season_number=1, episode_number=3, tmdb_id=3)
+    db.add_all([left_out, third])
+    await db.commit()
+    items = [SimpleNamespace(tmdb_id=tmdb_id, season_number=1, episode_number=number, title=f"E{number}", air_date=None, overview=None)
+             for tmdb_id, number in ((456, 1), (3, 2))]
+    client, _ = metadata_client(monkeypatch, items)
+    for _again in range(2):
+        await tmdb.sync_show_metadata(db, show, client_factory=lambda _: client)
+        await db.commit()
+        assert [(item.season_number, item.episode_number) for item in (first, third, left_out)] == [(1, 1), (1, 2), (1, 3)]
+
+
+async def test_an_episode_tmdb_gave_a_new_id_keeps_its_row(db, monkeypatch):
+    show, episode = await seed_episode(db)
+    item = SimpleNamespace(tmdb_id=999, season_number=1, episode_number=1, title="Pilot", air_date=None, overview=None)
+    client, _ = metadata_client(monkeypatch, [item])
+    await tmdb.sync_show_metadata(db, show, client_factory=lambda _: client)
+    await db.commit()
+    rows = (await db.scalars(select(Episode).where(Episode.show_id == show.id))).all()
+    assert [(row.id, row.tmdb_id, row.episode_number) for row in rows] == [(episode.id, 999, 1)]
+
+
+async def test_an_ordering_is_judged_by_every_file_of_the_show(db):
+    from app.models.domain import EpisodeMediaMap, MediaDirectory, MediaFile, MediaType, StorageRoot
+    from app.services.episode_ordering import _with_mapped_numbers
+
+    show, episode = await seed_episode(db)
+    root = StorageRoot(name="Shows", resolved_root_path="/shows", media_type=MediaType.SHOWS)
+    db.add(root)
+    await db.flush()
+    directory = MediaDirectory(storage_root_id=root.id, resolved_path="/shows/Example", exists=True)
+    db.add(directory)
+    await db.flush()
+    media = MediaFile(media_directory_id=directory.id, relative_path="a.mkv", filename="a.mkv", exists=True)
+    db.add(media)
+    await db.flush()
+    db.add(EpisodeMediaMap(episode_id=episode.id, media_file_id=media.id))
+    await db.commit()
+    assert await _with_mapped_numbers(db, show.id, {3: {22}}) == {3: {22}, 1: {1}}
+
+
+def test_clients_share_one_set_of_certificates(monkeypatch):
+    import httpx
+
+    from app.core.tls import shared_ssl_context
+    from app.integrations.torznab import TorznabClient
+
+    shared_ssl_context()
+    monkeypatch.setattr(httpx, "create_ssl_context", lambda *a, **k: pytest.fail("read the certificates again"))
+    assert shared_ssl_context() is shared_ssl_context()
+    TorznabClient("https://tracker.example/api", "key")

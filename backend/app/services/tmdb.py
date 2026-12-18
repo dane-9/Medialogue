@@ -512,13 +512,32 @@ async def sync_show_metadata(
                 if placeholder is not None and (placeholder.tmdb_id is None or item.tmdb_id is None):
                     episode = placeholder
             assignments[(item.season_number, item.episode_number)] = episode
-    # Episodes absent from the response retain their original numbers.
+    # An episode absent from the response keeps its number, unless the response
+    # gives that number away: to a new episode, it becomes that one (TMDB
+    # replaced its entry); to one the show already has, it moves to the end of
+    # its season, so its files are never lost.
     moving = {episode.id: episode for episode in assignments.values() if episode is not None}
+    taken = set(assignments) | {slot for slot, episode in by_slot.items() if episode.id not in moving}
+    displaced: list[tuple[Episode, int]] = []
+    for slot, episode in sorted(by_slot.items()):
+        if episode.id in moving or slot not in assignments:
+            continue
+        if assignments[slot] is None:
+            assignments[slot] = episode
+        else:
+            season_number = slot[0]
+            number = max(value for season, value in taken if season == season_number) + 1
+            taken.add((season_number, number))
+            displaced.append((episode, number))
+        moving[episode.id] = episode
     for episode in moving.values():
         episode.season_number = -1000 - abs(episode.season_number)
         episode.episode_number = -abs(episode.episode_number)
     if existing:
         await db.flush()
+    for episode, number in displaced:
+        episode.season_number = -(episode.season_number + 1000)
+        episode.episode_number = number
 
     season_count = episode_count = 0
     for season_meta in season_plan:

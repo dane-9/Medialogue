@@ -18,6 +18,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cooperate import pause_every
 from app.core.identity import comparable_release_title
 from app.integrations.torznab import SearchResult, TorznabClient
 from app.models.domain import Job, JobStatus, MediaScope, MediaType, Movie, Show, UpgradeCandidate
@@ -128,6 +129,8 @@ async def run_new_release_check(job_id: UUID, *, client_factory: Any = TorznabCl
         for indexer, kind, results, _error in feeds:
             for result in results or []:
                 seen += 1
+                # Reading a release name takes milliseconds, and feeds hold hundreds.
+                await pause_every(seen, 10)
                 title_id = _matching_title(names[kind], result, year_required=kind == "movies")
                 if title_id is not None:
                     found[kind].setdefault(title_id, {}).setdefault(indexer.name, (indexer, []))[1].append(result)
