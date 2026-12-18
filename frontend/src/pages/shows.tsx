@@ -390,7 +390,6 @@ export function ShowDetailPage({ id }: { id: string }) {
         {selectedSeason && <>
           <div className="season-bar">
             <Button variant="primary" icon="search" onClick={() => setSearching(selectedSeason)}>Search season</Button>
-            <span className="season-bar-count">{selectedSeason.presentCount} / {selectedSeason.episodeCount} present</span>
             <Tooltip content={selectedSeason.counted ? 'Included in the show’s episode totals.' : 'Left out of the show’s episode totals.'}>
               <label className="inline-check"><input type="checkbox" checked={selectedSeason.counted} onChange={(event) => void setSeasonCounted(selectedSeason, event.target.checked)} />Counted</label>
             </Tooltip>
