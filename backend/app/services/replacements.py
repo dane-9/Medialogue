@@ -14,9 +14,9 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 
-from app.core.cooperate import pause_every
+from app.core.cooperate import pause_every, read_in_parts
 from app.core.errors import AppError
 from app.integrations.torznab import TorznabClient, SearchResult
 from app.models.domain import (AssociationType, EpisodeMediaMap, Job, JobStatus, MediaDirectory, MediaFile, MediaType,
@@ -362,11 +362,11 @@ async def release_problems(
 
     torrent_ids = list({torrent_id for rows in links.values() for torrent_id, _ in rows})
     torrents: dict[UUID, Torrent] = {}
-    for index in range(0, len(torrent_ids), 500):
+    for index in range(0, len(torrent_ids), _READ_SIZE):
         for torrent in (await db.scalars(
             select(Torrent)
             .options(selectinload(Torrent.observations), selectinload(Torrent.tracker_observations))
-            .where(Torrent.id.in_(torrent_ids[index:index + 500]))
+            .where(Torrent.id.in_(torrent_ids[index:index + _READ_SIZE]))
         )).all():
             torrents[torrent.id] = torrent
     # Cross-seeds Medialogue never linked to the release (another tracker's
@@ -375,11 +375,14 @@ async def release_problems(
     group_members: dict[str, set[UUID]] = {}
     group_keys = sorted({key for torrent in torrents.values() if (key := (torrent.metadata_json or {}).get(GROUP_KEY))})
     for index in range(0, len(group_keys), 500):
-        for torrent in (await db.scalars(
+        # Each of these searches every torrent, so few queries with many keys.
+        for (torrent,) in await read_in_parts(
+            db,
             select(Torrent)
             .options(selectinload(Torrent.observations), selectinload(Torrent.tracker_observations))
-            .where(Torrent.metadata_json[GROUP_KEY].as_string().in_(group_keys[index:index + 500]))
-        )).all():
+            .where(Torrent.metadata_json[GROUP_KEY].as_string().in_(group_keys[index:index + 500])),
+            size=_READ_SIZE,
+        ):
             torrents.setdefault(torrent.id, torrent)
             group_members.setdefault((torrent.metadata_json or {}).get(GROUP_KEY), set()).add(torrent.id)
     incoming = {torrent_id for rows in links.values() for torrent_id, association in rows if association == AssociationType.INCOMING}
@@ -490,10 +493,12 @@ async def replacement_targets(
     }
     releases: dict[UUID, MovieRelease | ShowRelease] = {}
     for model, ids in release_ids.items():
-        for index in range(0, len(ids), 500):
+        for index in range(0, len(ids), _READ_SIZE):
             for release in (
                 await db.scalars(
-                    select(model).options(selectinload(model.torrents)).where(model.id.in_(ids[index : index + 500]))
+                    select(model)
+                    .options(selectinload(model.torrents), defer(model.parse_snapshot, raiseload=True))
+                    .where(model.id.in_(ids[index : index + _READ_SIZE]))
                 )
             ).all():
                 releases[release.id] = release
@@ -579,6 +584,13 @@ def _item(**values: Any) -> dict[str, Any]:
     return base
 
 
+#: Rows read per query. Turning rows into objects holds up every other request,
+#: so large tables are read a little at a time.
+_READ_SIZE = 100
+#: Candidates carry both releases' full score comparison.
+_CANDIDATE_READ_SIZE = 25
+
+
 #: Reasons Upgrade Media still offers a title for (see replacing_title_ids).
 UPGRADE_KEEPS_REASONS = frozenset({NOT_WATCHED, FILES_MISSING, NO_TORRENT})
 
@@ -640,6 +652,12 @@ pin_shared_result(("titles",), lambda session: _replacing_title_ids(session))
 pin_shared_result(("queue",), lambda session: _replacement_queue(session))
 
 
+def _without_search_results():
+    """Every result of a title's last search is kept with it, megabytes in all, and no list shows them."""
+
+    return defer(UpgradeCandidate.search_results, raiseload=True)
+
+
 async def _replacement_queue(db: AsyncSession) -> list[dict[str, Any]]:
     """Every title Replace Media lists, with its status."""
 
@@ -647,10 +665,13 @@ async def _replacement_queue(db: AsyncSession) -> list[dict[str, Any]]:
     bulk_search, searching_keys = await _search_scope(db)
 
     keys = [entry.target.target_key for entry in targets]
-    candidates = {
-        row.target_key: row
-        for row in (await db.scalars(select(UpgradeCandidate).where(UpgradeCandidate.target_key.in_(keys)))).all()
-    } if keys else {}
+    candidates: dict[str, UpgradeCandidate] = {}
+    for index in range(0, len(keys), _CANDIDATE_READ_SIZE):
+        for row in (await db.scalars(
+            select(UpgradeCandidate).options(_without_search_results())
+            .where(UpgradeCandidate.target_key.in_(keys[index:index + _CANDIDATE_READ_SIZE]))
+        )).all():
+            candidates[row.target_key] = row
     movies = {
         movie.id: movie
         for movie in (
@@ -722,7 +743,7 @@ async def _replacement_queue(db: AsyncSession) -> list[dict[str, Any]]:
     # Keep active handoffs visible after the previous torrent disappears or the
     # replacement becomes the new current release.
     known = {item["candidate_id"] for item in items}
-    for row in (await db.scalars(select(UpgradeCandidate).where(
+    for row in (await db.scalars(select(UpgradeCandidate).options(_without_search_results()).where(
         UpgradeCandidate.target_key.startswith("replace:"), UpgradeCandidate.execution_state.in_(list(ACTIVE_STATES))
     ))).all():
         if str(row.id) in known:

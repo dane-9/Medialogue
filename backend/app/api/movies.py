@@ -14,7 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.dependencies import require_admin, require_csrf
 from app.api.tmdb import get_tmdb_client_factory
-from app.core.cooperate import pause_every
+from app.core.cooperate import pause_every, read_in_parts
 from app.core.errors import AppError
 from app.core.integration_config import get_integration_config_store
 from app.core.problem_types import problem_description, problem_title
@@ -154,7 +154,7 @@ async def _list_movies(
     statement = _movie_query(for_list=True).where(*_movie_filters(query, tag, library_id))
     if movie_ids is not None:
         statement = statement.where(Movie.id.in_(movie_ids))
-    movies = list((await db.scalars(statement)).unique().all())
+    movies = [movie for (movie,) in await read_in_parts(db, statement, size=50)]
     movie_ids = [movie.id for movie in movies]
     problems = await _problem_counts(db, movie_ids)
     incoming_rows = (

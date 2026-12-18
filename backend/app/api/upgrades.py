@@ -17,6 +17,7 @@ from app.services.shows import resolve_show_resource
 from app.api import downloads as downloads_api
 from app.api import indexers as indexers_api
 from app.api.dependencies import require_admin, require_csrf
+from app.core.cooperate import read_in_parts
 from app.core.errors import AppError
 from app.core.integration_config import get_integration_config_store
 from app.db.session import get_db, release_connection
@@ -552,11 +553,11 @@ async def _list_upgrade_candidates(
         UpgradeCandidate.execution_eligible.desc(), UpgradeCandidate.updated_at.desc(), UpgradeCandidate.title,
     )
     if summary:
-        entries = (await db.execute(statement.options(
+        entries = await read_in_parts(db, statement.options(
             defer(UpgradeCandidate.comparison_snapshot, raiseload=True),
             defer(UpgradeCandidate.search_results, raiseload=True),
             defer(UpgradeCandidate.download_url, raiseload=True),
-        ).add_columns(_list_snapshot(), func.json_array_length(UpgradeCandidate.search_results)))).tuples().all()
+        ).add_columns(_list_snapshot(), func.json_array_length(UpgradeCandidate.search_results)), size=50)
     else:
         entries = [
             (row, dict(row.comparison_snapshot or {}), len(row.search_results or []))

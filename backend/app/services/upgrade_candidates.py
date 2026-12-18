@@ -465,7 +465,9 @@ async def _movie_targets(
     # Every movie's releases in a few queries rather than a handful per movie.
     releases_by_movie: dict[UUID, list[MovieRelease]] = {}
     movie_ids_in_order = [movie.id for movie in movies]
-    for index in range(0, len(movie_ids_in_order), 500):
+    # Few at a time: each release brings its stored score, and reading many at
+    # once holds up every other request.
+    for index in range(0, len(movie_ids_in_order), 50):
         for release in (
             await db.scalars(
                 select(MovieRelease)
@@ -475,7 +477,7 @@ async def _movie_targets(
                     selectinload(MovieRelease.torrents),
                 )
                 .where(
-                    MovieRelease.movie_id.in_(movie_ids_in_order[index : index + 500]),
+                    MovieRelease.movie_id.in_(movie_ids_in_order[index : index + 50]),
                     MovieRelease.release_state.in_([ReleaseState.CURRENT, ReleaseState.MISSING] if replacement else [ReleaseState.CURRENT]),
                 )
                 .order_by(MovieRelease.first_seen_at, MovieRelease.id)

@@ -270,8 +270,9 @@ async def list_discoveries(
     )
 
 
-#: Folders read per query while the whole queue is put together.
-_QUEUE_READ_SIZE = 250
+#: Folders read per query while the whole queue is put together. Each comes
+#: with all its files, hundreds for a long show.
+_QUEUE_READ_SIZE = 20
 
 
 async def _all_pending(db: AsyncSession, media_type: str | None) -> list[MediaDiscoveryResponse]:

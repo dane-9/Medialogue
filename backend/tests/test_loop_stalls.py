@@ -64,3 +64,42 @@ def test_a_query_read_in_parts_returns_every_row_in_order(tmp_path) -> None:
         return [name for name, in rows]
 
     assert asyncio.run(run()) == [f"tag-{index}" for index in range(7)]
+
+
+def test_a_freeze_while_reading_rows_names_the_query_and_who_asked(tmp_path, caplog, monkeypatch) -> None:
+    from pathlib import Path
+
+    from sqlalchemy import TypeDecorator, String, column, select, table
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    monkeypatch.setattr(loop_stalls, "_APP_DIRECTORY", str(Path(__file__).parent))
+
+    class SlowToDecode(TypeDecorator):
+        impl = String
+        cache_ok = True
+
+        def process_result_value(self, value, _dialect):
+            time.sleep(0.2)
+            return value
+
+    async def load_titles(db) -> None:
+        (await db.execute(select(column("name", SlowToDecode)).select_from(table("titles")))).all()
+
+    async def run() -> None:
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'slow.db'}")
+        async with engine.begin() as connection:
+            await connection.exec_driver_sql("CREATE TABLE titles (name TEXT)")
+            await connection.exec_driver_sql("INSERT INTO titles VALUES ('a'), ('b'), ('c'), ('d')")
+        stop = asyncio.Event()
+        watcher = asyncio.create_task(loop_stalls.watch_event_loop(stop))
+        await asyncio.sleep(0.25)
+        async with AsyncSession(engine) as db:
+            await load_titles(db)
+        await asyncio.sleep(0.25)
+        stop.set()
+        await watcher
+        await engine.dispose()
+
+    with caplog.at_level(logging.WARNING, logger=loop_stalls.logger.name):
+        asyncio.run(run())
+    assert any("load_titles" in record.getMessage() for record in caplog.records), caplog.messages
