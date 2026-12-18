@@ -1,0 +1,187 @@
+"""Removes season pack records left behind by rechecks that recorded a known pack again.
+
+Only database records go; media files and torrents are never touched. A record
+is a leftover when no file or folder belongs to it and another record of the
+same pack has the files and every torrent the leftover has.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from uuid import UUID
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import session as db_session
+from app.models.domain import (
+    AssociationType,
+    EpisodeMediaMap,
+    MediaDirectory,
+    MediaFile,
+    MediaType,
+    Problem,
+    ReleaseScope,
+    ReleaseState,
+    Show,
+    ShowRelease,
+    ShowReleaseTorrent,
+    UpgradeCandidate,
+)
+from app.services.jobs import with_lock_retries
+from app.services.quality_profiles import evaluate_current_release_score, preferred_release_name
+
+#: Records removed per transaction, and the pause after each, so that other
+#: saves never wait long.
+DELETE_BATCH = 40
+PAUSE_SECONDS = 0.3
+
+
+@dataclass(slots=True)
+class PackLeftovers:
+    """One kept pack record and the leftovers of it."""
+
+    title: str
+    show_id: UUID
+    keep: UUID
+    leftovers: list[UUID] = field(default_factory=list)
+
+
+async def _referenced_release_ids(db: AsyncSession) -> set[str]:
+    """Releases that upgrades or Problems still point to; those are never removed."""
+
+    referenced: set[str] = set()
+    for current, incoming in (await db.execute(
+        select(UpgradeCandidate.current_release_ids, UpgradeCandidate.incoming_release_ids)
+    )).all():
+        referenced.update(str(value) for value in [*(current or []), *(incoming or [])])
+    referenced.update(str(value) for value in (await db.scalars(
+        select(Problem.entity_id).where(Problem.entity_type == "show_release", Problem.entity_id.is_not(None))
+    )).all())
+    return referenced
+
+
+async def find_pack_leftovers(db: AsyncSession, show_ids: Iterable[UUID] | None = None) -> list[PackLeftovers]:
+    """Every season pack that has leftover records, with the record that stays."""
+
+    query = (
+        select(ShowRelease, Show.title)
+        .join(Show, Show.id == ShowRelease.show_id)
+        .where(
+            ShowRelease.release_scope == ReleaseScope.SEASON_PACK,
+            ShowRelease.season_id.is_not(None),
+            ShowRelease.release_state.in_([ReleaseState.CURRENT, ReleaseState.MISSING]),
+        )
+        .order_by(Show.title, ShowRelease.raw_release_name, ShowRelease.created_at.desc())
+    )
+    if show_ids is not None:
+        query = query.where(ShowRelease.show_id.in_(list(show_ids)))
+    groups: dict[tuple, list[ShowRelease]] = {}
+    for release, _title in (rows := (await db.execute(query)).all()):
+        groups.setdefault((release.show_id, release.season_id, release.raw_release_name), []).append(release)
+    groups = {key: releases for key, releases in groups.items() if len(releases) > 1}
+    if not groups:
+        return []
+    titles = {release.show_id: title for release, title in rows}
+    of_shows = select(ShowRelease.id).where(ShowRelease.show_id.in_({key[0] for key in groups}))
+
+    mapped = set((await db.scalars(
+        select(EpisodeMediaMap.show_release_id).where(EpisodeMediaMap.show_release_id.in_(of_shows)).distinct()
+    )).all())
+    with_files = set((await db.scalars(
+        select(EpisodeMediaMap.show_release_id)
+        .join(MediaFile, MediaFile.id == EpisodeMediaMap.media_file_id)
+        .where(EpisodeMediaMap.show_release_id.in_(of_shows), MediaFile.exists.is_(True))
+        .distinct()
+    )).all())
+    in_use = mapped | set((await db.scalars(
+        select(MediaDirectory.show_release_id).where(MediaDirectory.show_release_id.in_(of_shows))
+    )).all())
+    referenced = await _referenced_release_ids(db)
+    attached: dict[UUID, set[UUID]] = {}
+    arriving: set[UUID] = set()
+    for release_id, torrent_id, association in (await db.execute(
+        select(ShowReleaseTorrent.show_release_id, ShowReleaseTorrent.torrent_id, ShowReleaseTorrent.association_type)
+        .where(ShowReleaseTorrent.show_release_id.in_(of_shows))
+    )).all():
+        attached.setdefault(release_id, set()).add(torrent_id)
+        if association == AssociationType.INCOMING:
+            arriving.add(release_id)
+
+    found: list[PackLeftovers] = []
+    for (show_id, _season_id, name), releases in groups.items():
+        keepers = [release for release in releases if release.id in with_files and release.id not in arriving]
+        by_keeper = {release.id: PackLeftovers(f"{titles[show_id]}: {name}", show_id, release.id) for release in keepers}
+        for release in releases:
+            snapshot = release.parse_snapshot or {}
+            torrents = attached.get(release.id, set())
+            if (
+                release.id in in_use
+                or release.id in arriving
+                or str(release.id) in referenced
+                or snapshot.get("incoming")
+                or snapshot.get("replacement_of_release_ids")
+                or not torrents
+            ):
+                continue
+            keeper = next((item for item in keepers if torrents <= attached.get(item.id, set())), None)
+            if keeper is not None:
+                by_keeper[keeper.id].leftovers.append(release.id)
+        found.extend(item for item in by_keeper.values() if item.leftovers)
+    return found
+
+
+async def _carry_over(db: AsyncSession, keeper: ShowRelease, leftovers: list[ShowRelease]) -> None:
+    """Keep what only the first record of the pack knew: its tracker title, first score and date."""
+
+    for release in sorted(leftovers, key=lambda item: item.created_at):
+        if keeper.original_custom_format_score is None:
+            keeper.original_custom_format_score = release.original_custom_format_score
+        if release.first_seen_at < keeper.first_seen_at:
+            keeper.first_seen_at = release.first_seen_at
+        if keeper.tracker_title is None and release.tracker_title:
+            keeper.tracker_title = release.tracker_title
+            # The score is read from the tracker title when there is one.
+            score, snapshot = await evaluate_current_release_score(
+                db, media_type=MediaType.SHOWS, entity_id=keeper.show_id, release_name=preferred_release_name(keeper)
+            )
+            keeper.current_custom_format_score = score
+            keeper.parse_snapshot = {**(keeper.parse_snapshot or {}), "current_score_snapshot": snapshot}
+
+
+async def remove_pack_leftovers() -> int:
+    """Remove every leftover and return how many went. Safe while Medialogue runs, and to run again."""
+
+    async with db_session.async_session_factory() as db:
+        show_ids = list(dict.fromkeys(item.show_id for item in await find_pack_leftovers(db)))
+
+    async def remove_some(show_id: UUID) -> int:
+        async with db_session.async_session_factory() as db:
+            # Take the write lock before looking, so nothing can start using a
+            # record between the check and its removal.
+            await db.execute(delete(ShowRelease).where(ShowRelease.id.is_(None)))
+            removed = 0
+            for item in await find_pack_leftovers(db, [show_id]):
+                batch = item.leftovers[: DELETE_BATCH - removed]
+                if not batch:
+                    break
+                keeper = await db.get(ShowRelease, item.keep)
+                releases = list((await db.scalars(select(ShowRelease).where(ShowRelease.id.in_(batch)))).all())
+                await _carry_over(db, keeper, releases)
+                await db.flush()
+                await db.execute(
+                    delete(ShowRelease).where(ShowRelease.id.in_(batch)),
+                    execution_options={"synchronize_session": False},
+                )
+                removed += len(batch)
+            await db.commit()
+            return removed
+
+    total = 0
+    for show_id in show_ids:
+        while removed := await with_lock_retries(lambda show_id=show_id: remove_some(show_id)):
+            total += removed
+            await asyncio.sleep(PAUSE_SECONDS)
+    return total
