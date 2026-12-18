@@ -384,6 +384,46 @@ async def finalize_completed_torrent(
     return result
 
 
+async def _show_torrent_unchanged(
+    db: AsyncSession, torrent: Torrent, *, root_id: UUID, folder: str, files: set[str], member_paths: set[str]
+) -> bool:
+    """Whether the show folder is as recorded and every file of ``torrent`` is already attached to it.
+
+    Completed torrents are checked again every few minutes; going through all
+    files of the show each time would keep the database busy for nothing.
+    """
+
+    attached = set((await db.scalars(
+        select(ShowReleaseTorrent.show_release_id)
+        .join(ShowRelease, ShowRelease.id == ShowReleaseTorrent.show_release_id)
+        .where(
+            ShowReleaseTorrent.torrent_id == torrent.id,
+            ShowReleaseTorrent.association_type == AssociationType.ATTACHED,
+            ShowRelease.release_state == ReleaseState.CURRENT,
+        )
+    )).all())
+    if not attached or not member_paths:
+        return False
+    rows = (await db.execute(
+        select(MediaFile.relative_path, MediaFile.missing_since, EpisodeMediaMap.show_release_id)
+        .join(MediaDirectory, MediaDirectory.id == MediaFile.media_directory_id)
+        .outerjoin(EpisodeMediaMap, EpisodeMediaMap.media_file_id == MediaFile.id)
+        .where(
+            MediaDirectory.resolved_path == folder,
+            MediaDirectory.storage_root_id == root_id,
+            MediaDirectory.exists.is_(True),
+            MediaDirectory.missing_since.is_(None),
+            MediaFile.exists.is_(True),
+        )
+    )).all()
+    if {path for path, _missing_since, _release_id in rows} != files:
+        return False
+    return all(
+        missing_since is None and (path not in member_paths or release_id in attached)
+        for path, missing_since, release_id in rows
+    )
+
+
 async def _finalize_completed_show_torrent(
     db: AsyncSession,
     torrent: Torrent,
@@ -489,7 +529,7 @@ async def _finalize_completed_show_torrent(
                 show = candidates[0]
 
     member_paths: set[str] = set()
-    if path.is_file():
+    if await asyncio.to_thread(path.is_file):
         try:
             member_paths.add(path.resolve(strict=False).relative_to(container).as_posix())
         except ValueError:
@@ -509,6 +549,16 @@ async def _finalize_completed_show_torrent(
                     member_paths.add(relative_name)
                 except ValueError:
                     pass
+
+    if assoc is None and await _show_torrent_unchanged(
+        db,
+        torrent,
+        root_id=root.id,
+        folder=observation.path,
+        files=set(observation.media_files),
+        member_paths=member_paths,
+    ):
+        return "matched"
 
     from app.services.shows import reconcile_show_directory
 

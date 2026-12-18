@@ -55,7 +55,7 @@ from app.services.libraries import root_library_id
 from app.services.movies import add_movie_from_tmdb
 from app.services.qbittorrent import reprocess_torrents_at
 from app.services.reconciliation import prefetch_plex_snapshot, reconcile_movie_directory
-from app.services.shows import add_show_from_tmdb, reconcile_show_directory
+from app.services.shows import add_show_from_tmdb, prepare_show_folder, reconcile_show_directory
 from app.services.tmdb import get_tmdb_configuration
 from app.services.jobs import TERMINAL_JOB_STATES, checkpoint_job, create_job, run_job, update_job, with_lock_retries
 from app.services.runtime_jobs import launch_runtime_job
@@ -501,6 +501,7 @@ async def _approve_one(db: AsyncSession, discovery: MediaDiscovery, client_facto
             manual_edition_override=discovery.manual_edition_override,
         )
     else:
+        prepared = await prepare_show_folder(observation)
         media = await db.scalar(select(Show).where(Show.tmdb_id == discovery.selected_tmdb_id))
         if media is None:
             try:
@@ -517,7 +518,7 @@ async def _approve_one(db: AsyncSession, discovery: MediaDiscovery, client_facto
                 await db.rollback()
                 raise AppError("TMDB_SHOW_METADATA_FAILED", f"Could not add the selected show: {exc}", status_code=503) from exc
             await _apply_new_media_profile(db, media, discovery.quality_profile_id)
-        await reconcile_show_directory(db, root, observation, show_hint=media)
+        await reconcile_show_directory(db, root, observation, show_hint=media, prepared=prepared)
 
     discovery.new_media_state = NewMediaState.APPROVED
     discovery.approved_media_id = media.id

@@ -730,7 +730,7 @@ async def seed_season_duplicate(db, root: Path, client_id: uuid.UUID, *, extra_i
             db.add(ShowReleaseTorrent(show_release_id=release.id, torrent_id=torrent.id, association_type=AssociationType.ATTACHED))
             db.add(TorrentClientObservation(torrent_id=torrent.id, download_client_id=client_id, is_present=True,
                                             reported_save_path=str(show_dir)))
-    await db.flush()
+    await db.commit()  # the recheck looks at the disk, with nothing left unsaved
     await recheck_season_duplicate_problem(db, season.id)
     problem = await db.scalar(select(Problem).where(Problem.reason == "DUPLICATE_EPISODE_RELEASE", Problem.status == ProblemStatus.OPEN))
     return season.id, release_ids, problem.id if problem else None

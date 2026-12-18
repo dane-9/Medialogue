@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any, Callable
 from uuid import UUID
@@ -735,7 +736,8 @@ async def run_confirmed_show_reconciliation(
             if root is None:
                 raise JobFailure("STORAGE_ROOT_NOT_FOUND", "The matched Show directory has no media folder.")
             try:
-                observation = FilesystemObserver().inspect_directory(
+                observation = await asyncio.to_thread(
+                    FilesystemObserver().inspect_directory,
                     Path(directory.resolved_path),
                     Path(root.resolved_root_path),
                 )

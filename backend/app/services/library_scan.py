@@ -4,18 +4,21 @@ import logging
 
 import asyncio
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session as db_session
 from app.integrations.filesystem import FilesystemObserver
 from app.models.domain import Job, JobStatus, MediaType, StorageRoot
 from app.services.events import create_event, publish_live_event
-from app.services.jobs import create_job, publish_job_status, update_job
+from app.services.jobs import create_job, publish_job_status, update_job, with_lock_retries
 from app.services.reconciliation import (
     mark_absent_known_directories,
     mark_root_available,
@@ -90,15 +93,23 @@ async def run_storage_root_scan(job_id: UUID, root_id: UUID) -> None:
                 await db.commit()
             except Exception as exc:
                 logger.warning("storage root scan failed", extra={"job_id": str(job_id)}, exc_info=True)
-                await db.rollback()
-                job = await db.get(Job, job_id)
-                root = await db.get(StorageRoot, root_id)
-                if job is not None and job.status != JobStatus.CANCELLED:
+                message = (
+                    "Medialogue's database was busy with other work for too long. Try the scan again."
+                    if _is_locked(exc)
+                    else str(exc)
+                )
+
+                async def record_failure() -> None:
+                    await db.rollback()
+                    job = await db.get(Job, job_id, populate_existing=True)
+                    root = await db.get(StorageRoot, root_id, populate_existing=True)
+                    if job is None or job.status == JobStatus.CANCELLED:
+                        return
                     await update_job(
                         db,
                         job,
                         status=JobStatus.FAILED,
-                        error={"code": "SCAN_FAILED", "message": str(exc)},
+                        error={"code": "SCAN_FAILED", "message": message},
                     )
                     if root is not None:
                         await create_event(
@@ -107,9 +118,35 @@ async def run_storage_root_scan(job_id: UUID, root_id: UUID) -> None:
                             entity_type="storage_root",
                             entity_id=root.id,
                             message=f"Scan of {root.name} failed.",
-                            details={"job_id": str(job.id), "error": str(exc)},
+                            details={"job_id": str(job.id), "error": message},
                         )
                     await db.commit()
+
+                await with_lock_retries(record_failure)
+
+
+def _is_locked(exc: BaseException) -> bool:
+    return isinstance(exc, OperationalError) and "locked" in str(exc)
+
+
+async def _retry_when_locked(db: AsyncSession, root: StorageRoot, job: Job, work: Callable[[], Awaitable[Any]]) -> Any:
+    """Run one step of a scan, again while another save holds the database.
+
+    Every step starts from a commit, so rolling back drops only that step.
+    """
+
+    async def attempt() -> Any:
+        try:
+            return await work()
+        except OperationalError as exc:
+            if _is_locked(exc):
+                # A rollback expires what was loaded; the next try reads these.
+                await db.rollback()
+                await db.refresh(root)
+                await db.refresh(job)
+            raise
+
+    return await with_lock_retries(attempt)
 
 
 async def execute_storage_root_scan(
@@ -151,13 +188,17 @@ async def execute_storage_root_scan(
         return {"matched": 0, "review": 0, "duplicates": 0, "affected": affected}
 
     observations = await asyncio.to_thread(observer.scan_root, root.resolved_root_path)
-    await mark_root_available(db, root)
     seen_paths = {item.path for item in observations}
-    if root.media_type == MediaType.SHOWS:
-        await mark_absent_show_directories(db, root, seen_paths)
-    else:
-        await mark_absent_known_directories(db, root, seen_paths)
-    await db.commit()
+
+    async def mark_absent() -> None:
+        await mark_root_available(db, root)
+        if root.media_type == MediaType.SHOWS:
+            await mark_absent_show_directories(db, root, seen_paths)
+        else:
+            await mark_absent_known_directories(db, root, seen_paths)
+        await db.commit()
+
+    await _retry_when_locked(db, root, job, mark_absent)
     await db.refresh(job)
     if job.status == JobStatus.CANCELLED:
         return {"matched": 0, "review": 0, "duplicates": 0}
@@ -165,27 +206,36 @@ async def execute_storage_root_scan(
     summary = {"matched": 0, "review": 0, "duplicates": 0}
     total = len(observations)
     for index, observation in enumerate(observations, start=1):
-        await db.refresh(job)
-        if job.status == JobStatus.CANCELLED:
-            return summary
-        result = (
-            await reconcile_show_directory(db, root, observation)
-            if root.media_type == MediaType.SHOWS
-            else await reconcile_movie_directory(db, root, observation)
-        )
-        if result in summary:
-            summary[result] += 1
         progress = {"current": index, "total": total, "percent": round(index * 100 / total, 1) if total else 100, "stage": "checking_folders"}
-        await update_job(
-            db,
-            job,
-            progress=progress,
-            summary={**summary, "storage_root_id": str(root.id)},
-        )
-        # Each directory is its own durable checkpoint.  Besides making
-        # progress visible, this releases the Job row so Cancel can commit
-        # immediately instead of waiting for the full scan transaction.
-        await db.commit()
+
+        async def check_folder() -> dict[str, int] | None:
+            """The counts with this folder included, or None once the scan is cancelled."""
+
+            await db.refresh(job)
+            if job.status == JobStatus.CANCELLED:
+                return None
+            result = (
+                await reconcile_show_directory(db, root, observation)
+                if root.media_type == MediaType.SHOWS
+                else await reconcile_movie_directory(db, root, observation)
+            )
+            counts = {**summary, result: summary[result] + 1} if result in summary else summary
+            await update_job(
+                db,
+                job,
+                progress=progress,
+                summary={**counts, "storage_root_id": str(root.id)},
+            )
+            # Each directory is its own durable checkpoint.  Besides making
+            # progress visible, this releases the Job row so Cancel can commit
+            # immediately instead of waiting for the full scan transaction.
+            await db.commit()
+            return counts
+
+        counts = await _retry_when_locked(db, root, job, check_folder)
+        if counts is None:
+            return summary
+        summary = counts
         publish_job_status(job)
         publish_live_event(
             "scan.progress",

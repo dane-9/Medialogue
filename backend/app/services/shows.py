@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
@@ -248,6 +249,72 @@ def _release_matches_member_identity(
     return True
 
 
+async def _known_pack_release(
+    db: AsyncSession,
+    *,
+    show: Show,
+    season: Season,
+    directory: MediaDirectory,
+    torrent: Torrent,
+    member_paths: set[str] | None,
+) -> ShowRelease | None:
+    """The season pack already recorded for a torrent that is being checked again.
+
+    Either the release its files here belong to (torrents sharing one folder
+    share it), or the one this torrent was attached to before. Without it every
+    recheck of a pack inside a show folder would record the pack once more.
+    """
+
+    owners = {
+        mapping.show_release_id
+        for media_file in directory.files
+        if member_paths is None or media_file.relative_path in member_paths
+        for mapping in media_file.episode_maps
+        if mapping.show_release_id is not None
+    }
+    linked = set((await db.scalars(
+        select(ShowReleaseTorrent.show_release_id).where(ShowReleaseTorrent.torrent_id == torrent.id)
+    )).all())
+    releases = [
+        release
+        for release in (await db.scalars(
+            select(ShowRelease)
+            .where(
+                ShowRelease.show_id == show.id,
+                ShowRelease.season_id == season.id,
+                ShowRelease.release_scope == ReleaseScope.SEASON_PACK,
+                ShowRelease.release_state.not_in([ReleaseState.REPLACED, ReleaseState.REMOVED]),
+            )
+            .order_by(ShowRelease.created_at.desc())
+        )).all()
+        if (release.id in owners and release.raw_release_name == torrent.name) or release.id in linked
+    ]
+    releases = [
+        release
+        for release in releases
+        if _release_matches_member_identity(
+            release, show_id=show.id, season_id=season.id, season_number=season.season_number, episode_numbers=(),
+        )
+    ]
+    owner = next((release for release in releases if release.id in owners), None)
+    if owner is not None or not releases:
+        return owner
+    # The same torrent may also be held in another folder: that copy keeps its
+    # own release, so the two can be told apart.
+    elsewhere = set((await db.scalars(
+        select(EpisodeMediaMap.show_release_id)
+        .join(MediaFile, MediaFile.id == EpisodeMediaMap.media_file_id)
+        .where(
+            EpisodeMediaMap.show_release_id.in_(
+                select(ShowReleaseTorrent.show_release_id).where(ShowReleaseTorrent.torrent_id == torrent.id)
+            ),
+            MediaFile.media_directory_id != directory.id,
+            MediaFile.exists.is_(True),
+        )
+    )).all())
+    return next((release for release in releases if release.id not in elsewhere), None)
+
+
 async def _prepare_show_release(
     db: AsyncSession,
     *,
@@ -302,10 +369,41 @@ async def _prepare_show_release(
     return release
 
 
+# A file's path, to its real path and whether it is there.
+DiskState = dict[str, tuple[str, bool]]
+
+
+def _look_on_disk(paths: set[str]) -> DiskState:
+    return {path: (str(Path(path).resolve(strict=False)), Path(path).is_file()) for path in paths}
+
+
+async def _read_disk_state(db: AsyncSession, *filters: Any) -> DiskState:
+    """Look for the files of the episodes matching ``filters`` on disk, before anything is written.
+
+    The disk may be slow, and looking later would hold the write lock meanwhile.
+    """
+
+    with db.no_autoflush:
+        rows = (await db.execute(
+            select(MediaDirectory.resolved_path, MediaFile.relative_path)
+            .join(MediaFile, MediaFile.media_directory_id == MediaDirectory.id)
+            .join(EpisodeMediaMap, EpisodeMediaMap.media_file_id == MediaFile.id)
+            .join(Episode, Episode.id == EpisodeMediaMap.episode_id)
+            .where(*filters, MediaFile.exists.is_(True), MediaDirectory.exists.is_(True))
+            .distinct()
+        )).all()
+    paths = {str(Path(folder) / relative_path) for folder, relative_path in rows}
+    return await asyncio.to_thread(_look_on_disk, paths) if paths else {}
+
+
 async def _episode_duplicate_evidence(
-    db: AsyncSession, episode: Episode
+    db: AsyncSession, episode: Episode, disk: DiskState | None = None
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Every file mapped to ``episode``, and those of them verified on disk at distinct paths."""
+    """Every file mapped to ``episode``, and those of them present at distinct paths.
+
+    Files are verified on disk only when the catalogue has more than one;
+    ``disk`` is what was read of it beforehand.
+    """
 
     rows = (
         await db.execute(
@@ -318,22 +416,35 @@ async def _episode_duplicate_evidence(
         )
     ).all()
 
+    paths = {
+        media_file.id: str(Path(directory.resolved_path) / media_file.relative_path)
+        for _mapping, media_file, directory, _release, _root_name in rows
+    }
+    catalogued = {
+        media_file.id
+        for _mapping, media_file, directory, _release, _root_name in rows
+        if media_file.exists
+        and directory.exists
+        and media_file.missing_since is None
+        and directory.missing_since is None
+    }
+    # One file cannot be a duplicate, so the disk is asked only when there are more.
+    wanted = {paths[file_id] for file_id in catalogued}
+    on_disk = dict(disk or {})
+    unread = wanted - on_disk.keys() if len(wanted) > 1 else set()
+    if unread:
+        on_disk.update(await asyncio.to_thread(_look_on_disk, unread))
+
     evidence: list[dict[str, Any]] = []
     verified_by_path: dict[str, dict[str, Any]] = {}
     for mapping, media_file, directory, release, storage_root_name in rows:
-        path = Path(directory.resolved_path) / media_file.relative_path
-        canonical_path = str(path.resolve(strict=False))
-        physically_present = bool(
-            media_file.exists
-            and directory.exists
-            and media_file.missing_since is None
-            and directory.missing_since is None
-            and path.is_file()
-        )
+        path = paths[media_file.id]
+        canonical_path, found = on_disk.get(path, (path, media_file.id in catalogued))
+        physically_present = media_file.id in catalogued and found
         item = {
             "media_file_id": str(media_file.id),
             "filename": media_file.filename,
-            "path": str(path),
+            "path": path,
             "canonical_path": canonical_path,
             "catalogue_exists": bool(media_file.exists),
             "physical_exists": physically_present,
@@ -448,10 +559,12 @@ async def _season_duplicate_details(db: AsyncSession, episodes: list[dict[str, A
     }
 
 
-async def _refresh_episode_duplicate_problem(db: AsyncSession, episode: Episode) -> None:
+async def _refresh_episode_duplicate_problem(
+    db: AsyncSession, episode: Episode, disk: DiskState | None = None
+) -> None:
     """Record whether ``episode`` has more than one file, on its season's one duplicate Problem."""
 
-    evidence, verified = await _episode_duplicate_evidence(db, episode)
+    evidence, verified = await _episode_duplicate_evidence(db, episode, disk)
     # Duplicates used to be one Problem per episode; the season's replaces them.
     await resolve_problem(db, DUPLICATE_EPISODES, "episode", episode.id)
     existing = await _season_duplicate_problem(db, episode.season_id)
@@ -495,11 +608,12 @@ async def recheck_season_duplicate_problem(db: AsyncSession, season_id: UUID) ->
     catalogue row to age out.
     """
 
+    disk = await _read_disk_state(db, Episode.season_id == season_id)
     episodes = (await db.scalars(select(Episode).where(Episode.season_id == season_id))).all()
     if not episodes:
         await resolve_problem(db, DUPLICATE_EPISODES, "season", season_id)
     for episode in episodes:
-        await _refresh_episode_duplicate_problem(db, episode)
+        await _refresh_episode_duplicate_problem(db, episode, disk)
     await db.flush()
     remaining = await db.scalar(
         select(func.count())
@@ -525,7 +639,9 @@ async def recheck_episode_duplicate_problem(db: AsyncSession, episode_id: UUID) 
     return await recheck_season_duplicate_problem(db, episode.season_id)
 
 
-async def _refresh_episode_presence(db: AsyncSession, episode: Episode, *, emit_event: bool = True) -> None:
+async def _refresh_episode_presence(
+    db: AsyncSession, episode: Episode, *, emit_event: bool = True, disk: DiskState | None = None
+) -> None:
     existing = int(
         await db.scalar(
             select(func.count())
@@ -552,7 +668,7 @@ async def _refresh_episode_presence(db: AsyncSession, episode: Episode, *, emit_
                 severity=Severity.WARNING if next_state == PresenceState.MISSING else Severity.INFO,
                 details={"show_id": str(episode.show_id)},
             )
-    await _refresh_episode_duplicate_problem(db, episode)
+    await _refresh_episode_duplicate_problem(db, episode, disk)
 
 
 async def refresh_episode_presence(db: AsyncSession, episode: Episode, *, emit_event: bool = True) -> None:
@@ -574,6 +690,23 @@ def _season_from_relative_path(relative_path: str) -> int | None:
         if season is not None:
             return season
     return None
+
+
+async def prepare_show_folder(observation: DirectoryObservation) -> tuple[dict[str, Any], DiskState]:
+    """Read a show folder's file names and the disk, for ``reconcile_show_directory``.
+
+    A long show takes a while, and the write lock would be held throughout if
+    anything had been written already: a caller that writes first passes this in
+    as ``prepared``.
+    """
+
+    def read() -> tuple[dict[str, Any], DiskState]:
+        return (
+            {path: parse_release(Path(path).stem) for path in observation.media_files},
+            _look_on_disk({str(Path(observation.path) / path) for path in observation.media_files}),
+        )
+
+    return await asyncio.to_thread(read)
 
 
 async def reconcile_show_directory(
@@ -602,6 +735,7 @@ async def _reconcile_show_directory(
     show_hint: Show | None = None,
     incoming_release: ShowRelease | None = None,
     torrent_member_paths: set[str] | None = None,
+    prepared: tuple[dict[str, Any], DiskState] | None = None,
 ) -> str:
     """Map episode, multi-episode, and season-pack media in place.
 
@@ -618,6 +752,8 @@ async def _reconcile_show_directory(
     if show_hint is None and incoming_release is None and await folder_ignored(db, observation.path):
         return "ignored"
 
+    parsed_by_path, disk = prepared or await prepare_show_folder(observation)
+    disk = dict(disk)
     folder_parse = parse_release(observation.name)
     torrent_parse = parse_release(torrent.name) if torrent is not None else None
     identity_parse = torrent_parse or folder_parse
@@ -668,6 +804,11 @@ async def _reconcile_show_directory(
     if show is None and title:
         with db.no_autoflush:
             show = await _find_show_by_identity(db, title, year)
+
+    if show is not None:
+        disk |= await _read_disk_state(
+            db, Episode.show_id == show.id, MediaDirectory.resolved_path != observation.path
+        )
 
     if show is None and root.discovery_mode == DiscoveryMode.REVIEW:
         _sync_discovery_files(directory, observation)
@@ -743,11 +884,6 @@ async def _reconcile_show_directory(
             )
     await db.flush()
     await note_title_in_other_library(db, show, directory)
-    parsed_by_path: dict[str, Any] = {
-        relative_path: parse_release(Path(relative_path).stem)
-        for relative_path in observation.media_files
-    }
-
     container_parse = next(
         (
             candidate
@@ -802,6 +938,15 @@ async def _reconcile_show_directory(
                 )
             ):
                 existing_pack = candidate
+        if existing_pack is None and torrent is not None:
+            existing_pack = await _known_pack_release(
+                db,
+                show=show,
+                season=pack_season,
+                directory=directory,
+                torrent=torrent,
+                member_paths=torrent_member_paths,
+            )
         pack_was_new = existing_pack is None
         pack_release = await _prepare_show_release(
             db,
@@ -880,6 +1025,13 @@ async def _reconcile_show_directory(
             db.add(media_file)
             await db.flush()
             directory.files.append(media_file)
+            # Once per file: checking it again tells nothing new.
+            db.add(ParseEvidence(
+                source_type=SourceType.FILENAME,
+                source_id=media_file.id,
+                raw_name=Path(relative_path).stem,
+                parse_snapshot=parsed.to_dict(),
+            ))
         else:
             media_file.exists = True
             media_file.last_seen_at = utcnow()
@@ -887,13 +1039,6 @@ async def _reconcile_show_directory(
             media_file.missing_since = None
             media_file.missing_check_count = 0
             media_file.media_role = MediaRole.MULTI_EPISODE_VIDEO if len(parsed.identity.episodes) > 1 else MediaRole.EPISODE_VIDEO
-
-        db.add(ParseEvidence(
-            source_type=SourceType.FILENAME,
-            source_id=media_file.id,
-            raw_name=Path(relative_path).stem,
-            parse_snapshot=parsed.to_dict(),
-        ))
 
         explicit_member_season = parsed.identity.season
         explicit_member_episodes = tuple(dict.fromkeys(parsed.identity.episodes))
@@ -1121,7 +1266,7 @@ async def _reconcile_show_directory(
     for episode_id in touched_episode_ids:
         episode = await db.get(Episode, episode_id)
         if episode is not None:
-            await _refresh_episode_presence(db, episode)
+            await _refresh_episode_presence(db, episode, disk=disk)
 
     if pack_release is not None and pack_season is not None and (pack_was_new or pack_new_mappings):
         mapped_episode_count = int(
@@ -1172,6 +1317,7 @@ async def _reconcile_show_directory(
                 show_hint=show,
                 incoming_release=incoming_release,
                 torrent_member_paths=torrent_member_paths,
+                prepared=(parsed_by_path, disk),
             )
     return "review" if unresolved and mapped == 0 else "matched"
 
@@ -1209,6 +1355,12 @@ async def set_media_file_episode_mappings(
     if show is None or season is None:
         raise ValueError("mapped Show/Season no longer exists")
 
+    disk = await _read_disk_state(db, Episode.show_id == show.id, Episode.id.in_(old_episode_ids | set(unique_ids)))
+    folder = media_file.media_directory
+    if folder is not None:
+        disk |= await asyncio.to_thread(
+            _look_on_disk, {str(Path(folder.resolved_path) / media_file.relative_path)}
+        )
     parsed = parse_release(Path(media_file.relative_path).stem)
     if release is None:
         release = await _prepare_show_release(
@@ -1241,7 +1393,7 @@ async def set_media_file_episode_mappings(
     for episode_id in old_episode_ids | set(unique_ids):
         episode = await db.get(Episode, episode_id)
         if episode is not None:
-            await _refresh_episode_presence(db, episode)
+            await _refresh_episode_presence(db, episode, disk=disk)
     await create_event(
         db,
         "episode.mapping_corrected",

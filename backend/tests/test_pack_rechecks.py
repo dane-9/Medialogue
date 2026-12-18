@@ -1,0 +1,198 @@
+"""Checking completed season packs again records nothing new, and a busy database does not stop a scan."""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
+
+from app.db import session as db_session
+from app.integrations.qbittorrent import TorrentObservation
+from app.models.domain import Event, ParseEvidence, ShowRelease
+from tests.test_show_packs import (  # noqa: F401
+    FakeQBitBehavior,
+    client,
+    configure,
+    create_show_root,
+    detail,
+    episode_by_number,
+    fake_tmdb,
+    login,
+    scan,
+    wait_job,
+)
+
+pytestmark = pytest.mark.usefixtures("scratch_cwd", "write_lock_free")
+
+PACK = "Dollface.S01.2160p.DSNP.WEB-DL.DDP5.1.H.265-HONE"
+
+
+def add_pack(folder: Path) -> Path:
+    pack = folder / PACK
+    pack.mkdir(parents=True)
+    for number in (1, 2, 3):
+        (pack / f"Dollface.S01E{number:02d}.2160p.DSNP.WEB-DL.DDP5.1.H.265-HONE.mkv").write_bytes(b"x")
+    return pack
+
+
+def observed(info_hash: str, pack: Path) -> TorrentObservation:
+    return TorrentObservation(
+        info_hash=info_hash, name=PACK, progress=1.0, state="uploading", save_path=str(pack.parent),
+        content_path=str(pack), category="shows", tags=(), tracker="https://tracker.example/announce",
+        total_size=30_000, added_at=1_700_000_000, completed_at=1_700_000_100,
+    )
+
+
+def totals() -> dict[str, int]:
+    async def read() -> dict[str, int]:
+        async with db_session.async_session_factory() as db:
+            return {
+                "releases": await db.scalar(select(func.count()).select_from(ShowRelease).where(ShowRelease.raw_release_name == PACK)),
+                "names": await db.scalar(select(func.count()).select_from(ParseEvidence)),
+                "mapped": await db.scalar(
+                    select(func.count()).select_from(Event).where(Event.event_type == "season_pack.mapped")
+                ),
+            }
+
+    return asyncio.run(read())
+
+
+def setup(client: TestClient, monkeypatch, root: Path, torrents: list[TorrentObservation]):  # noqa: F811
+    from app.api import downloads as downloads_api
+    from app.services import qbittorrent
+
+    # Every poll goes through every torrent, as after ten minutes.
+    monkeypatch.setattr(qbittorrent, "_FULL_REPROCESS_SECONDS", 0)
+    headers = login(client)
+    configure(client, headers)
+    configured = create_show_root(client, headers, root)
+    assert client.post("/api/v1/shows", headers=headers, json={"tmdb_id": 194764, "monitored": True}).status_code == 201
+    scan(client, headers, configured["id"])
+    qbit = client.post("/api/v1/download-clients", headers=headers, json={
+        "name": "qbit", "url": "http://qbit.test:8080", "username": "media", "password": "secret",
+        "scope": "shows", "category": "shows", "enabled": True, "poll_interval_seconds": 15,
+    }).json()
+    behavior = FakeQBitBehavior(torrents=torrents)
+    monkeypatch.setitem(
+        client.app.dependency_overrides, downloads_api.get_qbittorrent_client_factory, lambda: behavior.factory
+    )
+
+    def poll() -> None:
+        response = client.post(f"/api/v1/download-clients/{qbit['id']}/poll", headers=headers)
+        job = wait_job(client, response.json()["job_id"])
+        assert job["status"] == "completed", job
+
+    return headers, configured, poll
+
+
+@pytest.mark.parametrize("always_full", [False, True])
+def test_checking_a_shared_season_pack_again_records_nothing_new(client, monkeypatch, tmp_path, always_full):  # noqa: F811
+    from app.services import torrent_reconciliation
+
+    if always_full:
+        async def never(*_args, **_kwargs):
+            return False
+
+        monkeypatch.setattr(torrent_reconciliation, "_show_torrent_unchanged", never)
+    root = tmp_path / "shows"
+    pack = add_pack(root / "Dollface")
+    _headers, _configured, poll = setup(client, monkeypatch, root, [observed("a" * 40, pack), observed("b" * 40, pack)])
+    poll()
+    poll()
+    settled = totals()
+    poll()
+    poll()
+    assert totals() == settled
+    show = detail(client)
+    assert len({episode_by_number(show, number)["media"][0]["show_release_id"] for number in (1, 2, 3)}) == 1
+
+
+def test_an_unchanged_season_pack_is_not_gone_through_again(client, monkeypatch, tmp_path):  # noqa: F811
+    from app.services import shows
+
+    root = tmp_path / "shows"
+    pack = add_pack(root / "Dollface")
+    _headers, _configured, poll = setup(client, monkeypatch, root, [observed("a" * 40, pack)])
+    poll()
+    poll()
+    calls: list[str] = []
+    original = shows.reconcile_show_directory
+
+    async def counting(db, root, observation, **options):
+        calls.append(observation.name)
+        return await original(db, root, observation, **options)
+
+    monkeypatch.setattr(shows, "reconcile_show_directory", counting)
+    poll()
+    assert calls == []
+    # A file that went missing is still noticed.
+    next(pack.glob("*S01E03*")).unlink()
+    poll()
+    poll()
+    assert calls
+    assert episode_by_number(detail(client), 3)["presence_state"] == "missing"
+
+
+def test_the_same_pack_in_two_folders_keeps_two_releases(client, monkeypatch, tmp_path):  # noqa: F811
+    root = tmp_path / "shows"
+    first, second = add_pack(root / "Dollface"), add_pack(root / "Dollface 2019")
+    _headers, _configured, poll = setup(client, monkeypatch, root, [observed("a" * 40, first), observed("b" * 40, second)])
+    poll()
+    poll()
+    settled = totals()
+    poll()
+    assert totals() == settled
+    media = episode_by_number(detail(client), 1)["media"]
+    assert len(media) == 2 and len({item["show_release_id"] for item in media}) == 2
+
+
+def locked() -> OperationalError:
+    return OperationalError("UPDATE media_directories", {}, sqlite3.OperationalError("database is locked"))
+
+
+def test_a_scan_tries_a_folder_again_when_the_database_is_busy(client, monkeypatch, tmp_path):  # noqa: F811
+    from app.services import jobs, library_scan
+
+    monkeypatch.setattr(jobs, "_LOCK_RETRY_SECONDS", 0)
+    root = tmp_path / "shows"
+    add_pack(root / "Dollface")
+    (root / "Other").mkdir()
+    (root / "Other" / "Dollface.S01E01.1080p.WEB-DL.H.264-X.mkv").write_bytes(b"x")
+    headers, configured, _poll = setup(client, monkeypatch, root, [])
+    original = library_scan.reconcile_show_directory
+    failed: set[str] = set()
+
+    async def busy_once(db, root, observation, **options):
+        result = await original(db, root, observation, **options)
+        if observation.name not in failed:
+            failed.add(observation.name)
+            raise locked()
+        return result
+
+    monkeypatch.setattr(library_scan, "reconcile_show_directory", busy_once)
+    job = scan(client, headers, configured["id"])
+    assert failed == {"Dollface", "Other"}
+    assert job["summary"]["matched"] + job["summary"]["review"] == 2, job
+
+
+def test_a_scan_that_stays_locked_out_says_so_plainly(client, monkeypatch, tmp_path):  # noqa: F811
+    from app.services import jobs, library_scan
+
+    monkeypatch.setattr(jobs, "_LOCK_RETRY_SECONDS", 0)
+    root = tmp_path / "shows"
+    add_pack(root / "Dollface")
+    headers, configured, _poll = setup(client, monkeypatch, root, [])
+
+    async def always_busy(*_args, **_kwargs):
+        raise locked()
+
+    monkeypatch.setattr(library_scan, "reconcile_show_directory", always_busy)
+    response = client.post(f"/api/v1/storage-roots/{configured['id']}/scan", headers=headers)
+    job = wait_job(client, response.json()["job_id"])
+    assert job["status"] == "failed"
+    assert "busy" in job["error"]["message"] and "SQL" not in job["error"]["message"]

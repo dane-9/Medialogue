@@ -344,7 +344,7 @@ def test_conflicting_torrent_season_does_not_relabel_pack_members(client: TestCl
                     total_size=20,
                 )
                 db.add(torrent)
-                await db.flush()
+                await db.commit()
                 await reconcile_show_directory(
                     db,
                     storage_root,
