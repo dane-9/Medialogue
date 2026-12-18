@@ -349,6 +349,8 @@ def _edition_from_name(normalized: str) -> tuple[str | None, str | None]:
 
 
 _SEASON_NUMBER = r"(?:\d{1,2}|(?:19|20)\d{2})"
+# Some groups separate the two: ``S03.E15``, ``S03 E15``, ``S03 - E15``.
+_BEFORE_EPISODE = r"[\s._-]{0,3}"
 
 
 def _extract_season_numbers(normalized: str, primary_season: int | None) -> tuple[int, ...]:
@@ -378,7 +380,7 @@ def _extract_season_numbers(normalized: str, primary_season: int | None) -> tupl
 def _extract_tv_boundary(normalized: str) -> tuple[int | None, tuple[int, ...], int | None, int | None]:
     """Return season, episode numbers, and marker start/end.
 
-    Supported forms include S01, S01E02, S01E01E02, S01E01-E03, 1x02,
+    Supported forms include S01, S01E02, S01.E02, S01E01E02, S01E01-E03, 1x02,
     and the explicit ``Season 1 Episode 2`` form. A season pack marker is
     represented by a season and an empty episode tuple.
     """
@@ -394,7 +396,7 @@ def _extract_tv_boundary(normalized: str) -> tuple[int | None, tuple[int, ...], 
 
     # The compact range is deliberately handled before the repeated E form.
     range_match = re.search(
-        rf"(?<![A-Za-z0-9])S(?P<s>{_SEASON_NUMBER})E(?P<start>\d{{1,3}})\s*[-–]\s*(?:E)?(?P<end>\d{{1,3}})(?!\d)",
+        rf"(?<![A-Za-z0-9])S(?P<s>{_SEASON_NUMBER}){_BEFORE_EPISODE}E(?P<start>\d{{1,3}})\s*[-–]\s*(?:E)?(?P<end>\d{{1,3}})(?!\d)",
         normalized,
         re.IGNORECASE,
     )
@@ -405,7 +407,7 @@ def _extract_tv_boundary(normalized: str) -> tuple[int | None, tuple[int, ...], 
         return season, episodes, range_match.start(), range_match.end()
 
     compact = re.search(
-        rf"(?<![A-Za-z0-9])S(?P<s>{_SEASON_NUMBER})(?P<eps>(?:E\d{{1,3}})+)(?!\d)",
+        rf"(?<![A-Za-z0-9])S(?P<s>{_SEASON_NUMBER}){_BEFORE_EPISODE}(?P<eps>(?:E\d{{1,3}})+)(?!\d)",
         normalized,
         re.IGNORECASE,
     )
@@ -415,7 +417,7 @@ def _extract_tv_boundary(normalized: str) -> tuple[int | None, tuple[int, ...], 
         return season, episodes, compact.start(), compact.end()
 
     single = re.search(
-        rf"(?<![A-Za-z0-9])S(?P<s>{_SEASON_NUMBER})E(?P<e>\d{{1,3}})(?!\d)",
+        rf"(?<![A-Za-z0-9])S(?P<s>{_SEASON_NUMBER}){_BEFORE_EPISODE}E(?P<e>\d{{1,3}})(?!\d)",
         normalized,
         re.IGNORECASE,
     )

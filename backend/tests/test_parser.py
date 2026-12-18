@@ -143,6 +143,25 @@ def test_tv_boundaries_and_multi_episode():
     assert multi_season.identity.to_dict()["seasons"] == [1, 2, 3, 4]
 
 
+@pytest.mark.parametrize(
+    ("name", "season", "episodes"),
+    [
+        ("Supernatural.S03.E15.Time.Is.On.My.Side.1080p.DD.5.1.AVC.REMUX-FraMeSToR", 3, (15,)),
+        ("Supernatural S07 E01 Meet the New Boss 1080p WEB-DL-GROUP", 7, (1,)),
+        ("Supernatural.S01.-.E02.1080p.WEB-DL-GROUP", 1, (2,)),
+        ("Supernatural.S01.E02-E03.1080p.WEB-DL-GROUP", 1, (2, 3)),
+        ("Supernatural.S01.E02E03.1080p.WEB-DL-GROUP", 1, (2, 3)),
+        # Still packs: no episode number follows the season.
+        ("Supernatural.S01.E-AC-3.1080p.WEB-DL-GROUP", 1, ()),
+        ("Supernatural.S01.EXTRAS.1080p.WEB-DL-GROUP", 1, ()),
+        ("Supernatural.S01.1080p.WEB-DL-GROUP", 1, ()),
+    ],
+)
+def test_the_episode_may_be_separated_from_the_season(name, season, episodes):
+    identity = parse_release(name).identity
+    assert (identity.title_candidate, identity.season, identity.episodes) == ("Supernatural", season, episodes)
+
+
 def test_complete_multi_season_show_release_is_structured():
     result = parse_release(
         "Batman.The.Animated.Series.COMPLETE.S01-S04.1080p.BluRay."
