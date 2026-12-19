@@ -574,12 +574,34 @@ async def evaluate_current_release_score(
     }
 
 
+_SCORED_FOR_KEYS = ("profile_id", "profile_revision", "assignment_revision")
+
+
+def scored_for_columns(model: type[MovieRelease] | type[ShowRelease]) -> tuple[Any, ...]:
+    """Which profile a release's stored score was computed for, without reading the score's details.
+
+    Those are some 35 KB a release, and a season of single episodes has one for each.
+    """
+
+    return (
+        func.json_type(model.parse_snapshot, "$.current_score_snapshot"),
+        *(func.json_extract(model.parse_snapshot, f"$.current_score_snapshot.{key}") for key in _SCORED_FOR_KEYS),
+    )
+
+
+def scored_for(values: Sequence[Any]) -> dict[str, Any]:
+    """What ``scored_for_columns`` read, or nothing when no score is stored."""
+
+    return dict(zip(_SCORED_FOR_KEYS, values[1:], strict=True)) if values[0] == "object" else {}
+
+
 async def stored_release_score(
     db: AsyncSession,
     *,
     media_type: MediaType,
     entity_id: UUID,
     release: MovieRelease | ShowRelease,
+    scored_for: dict[str, Any] | None = None,
 ) -> tuple[int, dict[str, Any]] | None:
     """The score stored on ``release``, if it is still what scoring it now would give.
 
@@ -587,18 +609,27 @@ async def stored_release_score(
     profile or Custom Format save. One computed for the title's current profile
     and assignment revision, while no rescore is pending, is current, so lists
     that score many releases use it instead of parsing and scoring each again.
+
+    ``scored_for`` is what ``scored_for_columns`` read of the stored score, for a
+    release loaded without its snapshot: the score's details are then left out.
     """
 
     if _rescore_running or _rescore_again or release.current_custom_format_score is None:
         return None
-    snapshot = (release.parse_snapshot or {}).get("current_score_snapshot")
-    if not isinstance(snapshot, dict):
+    if scored_for is None:
+        snapshot = (release.parse_snapshot or {}).get("current_score_snapshot")
+        if not isinstance(snapshot, dict):
+            return None
+    elif not scored_for:
         return None
+    else:
+        snapshot = {}
+    stored_for = snapshot if scored_for is None else scored_for
     effective = await load_effective_profile(db, media_type=media_type, entity_id=entity_id)
     if (
-        snapshot.get("profile_id") != (str(effective.profile_id) if effective.profile_id else None)
-        or snapshot.get("profile_revision") != effective.profile_revision
-        or snapshot.get("assignment_revision") != effective.assignment_revision
+        stored_for.get("profile_id") != (str(effective.profile_id) if effective.profile_id else None)
+        or stored_for.get("profile_revision") != effective.profile_revision
+        or stored_for.get("assignment_revision") != effective.assignment_revision
     ):
         return None
     return int(release.current_custom_format_score), snapshot

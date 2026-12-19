@@ -10,7 +10,7 @@ from uuid import UUID
 from sqlalchemy import delete, or_, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import load_only, selectinload
+from sqlalchemy.orm import defer, load_only, selectinload
 
 from app.integrations.torznab import SearchResult as TorznabSearchResult, TorznabClient
 from app.models.domain import (
@@ -52,6 +52,8 @@ from app.services.quality_profiles import (
     minimum_quality_status,
     preferred_release_name,
     release_indexer_name,
+    scored_for,
+    scored_for_columns,
 )
 from app.services.search import SearchTarget, _published_at, _query_indexer
 
@@ -66,7 +68,6 @@ class CurrentReleaseEvidence:
     quality_preference: float
     custom_format_score: int
     score_snapshot: dict[str, Any]
-    parse_snapshot: dict[str, Any]
     release_group: str
     edition: str | None = None
     release_scope: ReleaseScope | None = None
@@ -394,11 +395,12 @@ async def _release_evidence(
     entity_id: UUID,
     release: MovieRelease | ShowRelease,
     quality_order: tuple[str, ...],
+    scored_for: dict[str, Any] | None = None,
 ) -> CurrentReleaseEvidence | None:
     release_name = preferred_release_name(release)
     # The stored score while it is current: scoring every release again was
     # most of the time a Replace Media or upgrade scan took.
-    stored = await stored_release_score(db, media_type=media_type, entity_id=entity_id, release=release)
+    stored = await stored_release_score(db, media_type=media_type, entity_id=entity_id, release=release, scored_for=scored_for)
     score, score_snapshot = stored or await evaluate_current_release_score(
         db,
         media_type=media_type,
@@ -434,7 +436,6 @@ async def _release_evidence(
         quality_preference=preference,
         custom_format_score=int(score),
         score_snapshot=score_snapshot,
-        parse_snapshot=parsed.to_dict(),
         release_group=parsed.release_group,
         edition=release.effective_edition if isinstance(release, MovieRelease) else None,
         release_scope=release.release_scope if isinstance(release, ShowRelease) else None,
@@ -529,6 +530,34 @@ async def _movie_targets(
     return targets, skipped_quality, skipped_read_only
 
 
+async def _light_season_releases(
+    db: AsyncSession, season_ids: set[UUID]
+) -> dict[UUID, list[tuple[ShowRelease, dict[str, Any]]]]:
+    """Current and missing releases by season, each with what its score was computed for instead of the score's details."""
+
+    found: dict[UUID, list[tuple[ShowRelease, dict[str, Any]]]] = {}
+    ids = sorted(season_ids, key=str)
+    for index in range(0, len(ids), 50):
+        for release, *values in await read_in_parts(
+            db,
+            select(ShowRelease, *scored_for_columns(ShowRelease))
+            .options(
+                defer(ShowRelease.parse_snapshot, raiseload=True),
+                selectinload(ShowRelease.quality_definition),
+                selectinload(ShowRelease.torrents),
+            )
+            .where(
+                ShowRelease.season_id.in_(ids[index : index + 50]),
+                ShowRelease.release_state.in_([ReleaseState.CURRENT, ReleaseState.MISSING]),
+            )
+            .order_by(ShowRelease.first_seen_at, ShowRelease.id),
+            size=100,
+        ):
+            if release.season_id is not None:
+                found.setdefault(release.season_id, []).append((release, scored_for(values)))
+    return found
+
+
 async def _show_targets(
     db: AsyncSession,
     *,
@@ -538,8 +567,13 @@ async def _show_targets(
     season_ids: set[UUID] | None = None,
     monitored_only: bool = True,
     airing_reasons: dict[UUID, str] | None = None,
+    light_releases: dict[UUID, ShowRelease] | None = None,
 ) -> tuple[list[UpgradeTarget], int, int, set[str]]:
-    """``show_ids`` and ``season_ids`` limit the scan to the titles that matter to the caller."""
+    """``show_ids`` and ``season_ids`` limit the scan to the titles that matter to the caller.
+
+    Given ``light_releases`` (with ``season_ids``, for a replacement), stored
+    scores come without their details and every release read is added to it.
+    """
 
     if show_ids is not None and not show_ids:
         return [], 0, 0, set()
@@ -560,6 +594,10 @@ async def _show_targets(
         .selectinload(MediaFile.media_directory)
         .selectinload(MediaDirectory.storage_root),
     )
+    light: dict[UUID, list[tuple[ShowRelease, dict[str, Any]]]] = {}
+    if light_releases is not None:
+        light = await _light_season_releases(db, season_ids or set())
+        light_releases.update((release.id, release) for rows in light.values() for release, _ in rows)
     for show in shows:
         profile = await load_effective_profile(db, media_type=MediaType.SHOWS, entity_id=show.id)
         seasons = (
@@ -585,7 +623,8 @@ async def _show_targets(
                 continue
             # A season of single episodes has a release for each, all with their
             # full score, so they are read a few at a time.
-            releases = [
+            scored = light.get(season.id, [])
+            releases = [release for release, _ in scored] if light_releases is not None else [
                 release for (release,) in await read_in_parts(
                     db,
                     select(ShowRelease)
@@ -606,13 +645,14 @@ async def _show_targets(
             if not releases:
                 continue
             evidence: list[CurrentReleaseEvidence] = []
-            for release in releases:
+            for index, release in enumerate(releases):
                 item = await _release_evidence(
                     db,
                     media_type=MediaType.SHOWS,
                     entity_id=show.id,
                     release=release,
                     quality_order=profile.quality_order,
+                    scored_for=scored[index][1] if light_releases is not None else None,
                 )
                 if item is not None:
                     evidence.append(item)

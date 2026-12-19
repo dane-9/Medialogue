@@ -441,16 +441,36 @@ async def release_problems(
     return problems, affected_movies, affected_shows
 
 
+async def _with_reference_details(db: AsyncSession, targets: list[UpgradeTarget]) -> list[UpgradeTarget]:
+    """Each season with the score details of the release it is compared by."""
+
+    ids = [target.reference.release_id for target in targets if not target.reference.score_snapshot]
+    details: dict[UUID, dict[str, Any]] = {}
+    for index in range(0, len(ids), 25):
+        for release_id, snapshot in (await db.execute(
+            select(ShowRelease.id, ShowRelease.parse_snapshot["current_score_snapshot"])
+            .where(ShowRelease.id.in_(ids[index : index + 25]))
+        )).all():
+            details[release_id] = snapshot or {}
+    return [
+        replace(target, reference=replace(target.reference, score_snapshot=details[target.reference.release_id]))
+        if target.reference.release_id in details else target
+        for target in targets
+    ]
+
+
 async def replacement_targets(
     db: AsyncSession,
     *,
     movie_ids: set[UUID] | None = None,
     show_ids: set[UUID] | None = None,
+    for_list: bool = False,
 ) -> list[ReplacementTarget]:
     """Movie releases and show seasons that could not be restored, with why.
 
     Only titles with a problem release are scored, instead of every profile and
-    release in the library.
+    release in the library. ``for_list`` leaves the score details out of all but
+    the release each title is compared by; a search needs every release's.
     """
 
     problems, affected_movies, affected_shows = await release_problems(db, movie_ids=movie_ids, show_ids=show_ids)
@@ -490,18 +510,22 @@ async def replacement_targets(
         ).distinct()
     )).all())
     # Scoring every affected release reads the same few profiles each time.
+    releases: dict[UUID, MovieRelease | ShowRelease] = {}
+    light: dict[UUID, ShowRelease] | None = {} if for_list else None
     with profiles_cached():
         movies, _, _ = await _movie_targets(db, replacement=True, movie_ids=affected_movies - upgrading_movies)
         shows, _, _, _ = await _show_targets(
             db, today=datetime.now(timezone.utc).date(), replacement=True, show_ids=affected_shows,
-            season_ids=affected_seasons - upgrading_seasons,
+            season_ids=affected_seasons - upgrading_seasons, light_releases=light,
         )
+    if light is not None:
+        releases.update(light)
+        shows = await _with_reference_details(db, shows)
     candidates = [*movies, *shows]
     release_ids = {
         MovieRelease: [item.release_id for target in movies for item in target.releases],
-        ShowRelease: [item.release_id for target in shows for item in target.releases],
+        ShowRelease: [item.release_id for target in shows for item in target.releases if item.release_id not in releases],
     }
-    releases: dict[UUID, MovieRelease | ShowRelease] = {}
     for model, ids in release_ids.items():
         for index in range(0, len(ids), _READ_SIZE):
             for release in (
@@ -608,7 +632,7 @@ UPGRADE_KEEPS_REASONS = frozenset({NOT_WATCHED, FILES_MISSING, NO_TORRENT})
 async def _load_replacement_targets(
     db: AsyncSession,
 ) -> tuple[list[ReplacementTarget], dict[str, ReplacementReview]]:
-    targets = await replacement_targets(db)
+    targets = await replacement_targets(db, for_list=True)
     return targets, await _reviews(db, [entry.target.target_key for entry in targets])
 
 

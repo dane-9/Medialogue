@@ -68,7 +68,7 @@ async def test_source_failure_requires_recent_terminal_evidence_on_all_live_clie
 def test_replacement_allows_equivalent_but_blocks_quality_score_edition_and_hash_regressions():
     evidence = CurrentReleaseEvidence(release_id=uuid4(), release_name="Movie.2024.1080p.WEB-DL-GRP",
         quality="1080p WEB-DL", quality_preference=1, custom_format_score=0, score_snapshot={},
-        parse_snapshot={}, release_group="GRP")
+        release_group="GRP")
     target = UpgradeTarget(target_key="replace:test", media_type=MediaType.MOVIES, profile_entity_id=uuid4(),
         movie_id=uuid4(), season_id=None, search_target=SearchTarget(media_type=MediaType.MOVIES,
         entity_type="movie", entity_id=uuid4(), title="Movie", year=2024), releases=(evidence,),
