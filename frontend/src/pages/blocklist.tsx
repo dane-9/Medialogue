@@ -7,7 +7,7 @@ import { Icon } from '../components/Icon'
 import { Modal } from '../components/Modal'
 import { SelectCheck } from '../components/SelectionBar'
 import { Tooltip } from '../components/Tooltip'
-import { Button, EmptyState, Input, Panel } from '../components/ui'
+import { Button, ClearSearch, EmptyState, Input, Panel } from '../components/ui'
 import { blocklistApi } from '../api/modules/blocklist'
 import { moviesApi } from '../api/modules/movies'
 import { showsApi } from '../api/modules/shows'
@@ -213,7 +213,10 @@ function BlockTitleModal({ mediaType, onClose, onBlocked }: { mediaType: 'movies
   >
     <div className="block-title">
       <form className="block-title-search" onSubmit={(event) => { event.preventDefault(); void search() }}>
-        <Input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search TMDB for a ${noun}`} aria-label={`Search TMDB for a ${noun}`} />
+        <div className="search-field">
+          <Input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search TMDB for a ${noun}`} aria-label={`Search TMDB for a ${noun}`} />
+          <ClearSearch value={query} onClear={() => setQuery('')} />
+        </div>
         <Button variant="secondary" icon="search" type="submit" disabled={searching || !query.trim()}>{searching ? 'Searching…' : 'Search'}</Button>
       </form>
       {error && <div className="settings-note error-note"><Icon name="alert" size={15} /><span>{error}</span></div>}

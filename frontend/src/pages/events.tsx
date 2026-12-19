@@ -3,7 +3,7 @@ import { eventLabel, eventStamp } from '../lib/eventLabel'
 import { Icon } from '../components/Icon'
 import { Tooltip } from '../components/Tooltip'
 import { useConfirm } from '../components/Confirm'
-import { Button, EmptyState, Input, Panel, Select } from '../components/ui'
+import { Button, ClearSearch, EmptyState, Input, Panel, Select } from '../components/ui'
 import { integrationsApi } from '../api/modules/integrations'
 import { systemApi } from '../api/modules/system'
 import { useUrlNumber, useUrlState } from '../lib/urlState'
@@ -103,7 +103,7 @@ export function EventHistoryPage() {
 
   return <Page title="Events" subtitle="Every change worth keeping. Live progress is not recorded here." >
     <div className="toolbar event-toolbar">
-      <div className="search-field event-search"><Icon name="search" size={16} /><Input value={eventType} onChange={(event) => setEventType(event.target.value)} placeholder={`Search ${total} event${total === 1 ? '' : 's'}, e.g. release.replaced…`} /></div>
+      <div className="search-field event-search"><Icon name="search" size={16} /><Input value={eventType} onChange={(event) => setEventType(event.target.value)} placeholder={`Search ${total} event${total === 1 ? '' : 's'}, e.g. release.replaced…`} /><ClearSearch value={eventType} onClear={() => setEventType('')} /></div>
       <Select value={severity} onChange={(event) => setSeverity(event.target.value)}><option value="">All severities</option><option value="info">Info</option><option value="warning">Warning</option><option value="error">Error</option></Select>
       <Select value={entityType} onChange={(event) => setEntityType(event.target.value)}><option value="">All entities</option><option value="movie">Movies</option><option value="show">Shows</option><option value="episode">Episodes</option><option value="movie_release">Movie releases</option><option value="show_release">Show releases</option><option value="torrent">Torrents</option><option value="storage_root">Media folders</option><option value="download_client">Download clients</option><option value="tag">Tags</option><option value="bulk_operation">Bulk operations</option></Select>
       <Select aria-label="Events per page" value={String(pageSize)} onChange={(event) => setPageSize(Number(event.target.value))}>{[50, 100, 150, 200, 250, 500, 1000].map((size) => <option key={size} value={size}>{size} per page</option>)}</Select>

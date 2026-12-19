@@ -380,6 +380,23 @@ textarea.input { height: auto; min-height: 80px; padding: var(--s2) var(--s3); l
 .search-field .input:focus,
 .search-field .input:focus-visible { height: auto; padding: 0; border: 0; background: transparent; box-shadow: none; }
 .search-field.compact { width: 200px; }
+/* Empties the field. Pulled toward the edge so the x lines up with the padding while its click area stays large. */
+.search-clear {
+  display: grid;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-right: -8px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 2px;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+.global-search-head .search-clear { margin-right: 0; }
+.search-clear:hover { color: var(--text); background: var(--control-hover); }
 
 .toolbar {
   display: flex;

@@ -5,7 +5,7 @@ import { newMediaRoots } from '../lib/newMediaTriage'
 import { Icon } from '../components/Icon'
 import { Tooltip } from '../components/Tooltip'
 import { Dropdown } from '../components/Dropdown'
-import { Button, EmptyState, Input } from '../components/ui'
+import { Button, ClearSearch, EmptyState, Input } from '../components/ui'
 import { discoveryApi } from '../api/modules/discovery'
 import { systemApi } from '../api/modules/system'
 import { moviesApi } from '../api/modules/movies'
@@ -495,6 +495,7 @@ function NewMediaAlternatives({ item, onChoose, onSearched, onError }: {
           disabled={searching}
           placeholder={`Search TMDB for a ${item.mediaType === 'shows' ? 'show' : 'movie'}…`}
         />
+        <ClearSearch value={query} onClear={() => setQuery('')} disabled={searching} />
       </div>
     </div>
     <div className="new-media-alt-list">

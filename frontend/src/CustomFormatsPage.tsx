@@ -4,7 +4,7 @@ import { settingsApi } from './api/modules/settings'
 import { Icon } from './components/Icon'
 import { Tooltip } from './components/Tooltip'
 import { useConfirm } from './components/Confirm'
-import { Badge, Button, EmptyState, EnabledButton, Input, Select } from './components/ui'
+import { Badge, Button, ClearSearch, EmptyState, EnabledButton, Input, Select } from './components/ui'
 import { Field, SettingsGroup } from './components/settings'
 import { Modal } from './components/Modal'
 import { PageTopbar } from './components/Shell'
@@ -417,7 +417,7 @@ export default function CustomFormatsPageView() {
     {message && <div className="cf-banner cf-banner-success"><Icon name="check" size={15} /><span>{message}</span></div>}
 
     <div className="toolbar">
-      <div className="search-field"><Icon name="search" size={16} /><Input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={`Search ${formats.length} Custom Format${formats.length === 1 ? '' : 's'}…`} /></div>
+      <div className="search-field"><Icon name="search" size={16} /><Input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={`Search ${formats.length} Custom Format${formats.length === 1 ? '' : 's'}…`} /><ClearSearch value={filter} onClear={() => setFilter('')} /></div>
       <Button variant="primary" icon="plus" onClick={newFormat}>New custom format</Button>
       <div className="toolbar-spacer" />
       <Button variant="ghost" icon="sliders" onClick={openOrganizer}>Organize sections</Button>

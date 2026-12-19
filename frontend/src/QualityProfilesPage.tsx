@@ -8,7 +8,7 @@ import { useConfirm } from './components/Confirm'
 import { Modal } from './components/Modal'
 import { PageTopbar } from './components/Shell'
 import { Field, SettingsGroup } from './components/settings'
-import { Badge, Button, EmptyState, Input, Segmented, Select } from './components/ui'
+import { Badge, Button, ClearSearch, EmptyState, Input, Segmented, Select } from './components/ui'
 import { useUrlState } from './lib/urlState'
 import type { CustomFormat, CustomFormatSection, QualityDefinition, QualityProfile } from './types'
 
@@ -329,7 +329,7 @@ export default function QualityProfilesPage() {
     {message && <div className="settings-note"><Icon name="activity" size={15} /><span>{message}</span></div>}
 
     <div className="toolbar">
-      <div className="search-field"><Icon name="search" size={16} /><Input value={profileFilter} onChange={(event) => setProfileFilter(event.target.value)} placeholder={`Search ${profiles.length} Quality Profile${profiles.length === 1 ? '' : 's'}…`} /></div>
+      <div className="search-field"><Icon name="search" size={16} /><Input value={profileFilter} onChange={(event) => setProfileFilter(event.target.value)} placeholder={`Search ${profiles.length} Quality Profile${profiles.length === 1 ? '' : 's'}…`} /><ClearSearch value={profileFilter} onClear={() => setProfileFilter('')} /></div>
       <Button variant="primary" icon="plus" onClick={beginNew}>New profile</Button>
       <div className="toolbar-spacer" />
     </div>
@@ -404,7 +404,7 @@ export default function QualityProfilesPage() {
           {editorView === 'qualities' && <section className="cf-editor-panel qp-qualities-panel">
             <div className="cf-editor-panel-head cf-editor-panel-head-compact"><div><h3>Quality order</h3></div><p>Enabled qualities rank from top to bottom. Drag them into your preferred order.</p></div>
             <div className="qp-quality-toolbar">
-              <div className="search-field"><Icon name="search" size={15} /><Input aria-label="Filter qualities" value={qualityFilter} onChange={(event) => setQualityFilter(event.target.value)} placeholder="Filter by resolution or source…" /></div>
+              <div className="search-field"><Icon name="search" size={15} /><Input aria-label="Filter qualities" value={qualityFilter} onChange={(event) => setQualityFilter(event.target.value)} placeholder="Filter by resolution or source…" /><ClearSearch value={qualityFilter} onClear={() => setQualityFilter('')} /></div>
               <span><strong>{qualityIds.length}</strong> of {qualities.length} enabled</span>
               <Button variant="secondary" onClick={selectVisibleQualities} disabled={visibleQualities.every((quality) => qualityIds.includes(quality.id))}>{qualityFilter.trim() ? 'Select results' : 'Select all'}</Button>
             </div>
@@ -440,7 +440,7 @@ export default function QualityProfilesPage() {
           {editorView === 'formats' && <section className="cf-editor-panel qp-formats-panel">
             <div className="cf-editor-panel-head cf-editor-panel-head-compact"><h3>Format scores</h3><p>When a format matches, it adds the score you set here plus the highest offset among its matched rules.</p></div>
             <div className="qp-format-toolbar">
-              <div className="search-field"><Icon name="search" size={15} /><Input value={formatFilter} onChange={(event) => setFormatFilter(event.target.value)} placeholder="Filter formats…" /></div>
+              <div className="search-field"><Icon name="search" size={15} /><Input value={formatFilter} onChange={(event) => setFormatFilter(event.target.value)} placeholder="Filter formats…" /><ClearSearch value={formatFilter} onClear={() => setFormatFilter('')} /></div>
               <div className="qp-view-switch"><button className={scoreView === 'all' ? 'active' : ''} onClick={() => setScoreView('all')}>All</button><button className={scoreView === 'selected' ? 'active' : ''} onClick={() => setScoreView('selected')}>Selected <span>{selectedFormatCount}</span></button></div>
             </div>
             <div className="qp-format-catalog">

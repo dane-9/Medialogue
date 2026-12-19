@@ -8,7 +8,7 @@ import type { Message } from '../components/settings'
 import { Icon } from '../components/Icon'
 import { Tooltip } from '../components/Tooltip'
 import { Modal } from '../components/Modal'
-import { Badge, Button, EmptyState, Input, Panel, Progress, Select } from '../components/ui'
+import { Badge, Button, ClearSearch, EmptyState, Input, Panel, Progress, Select } from '../components/ui'
 import { downloadsApi } from '../api/modules/downloads'
 import { systemApi } from '../api/modules/system'
 import type { TorrentArchiveItem, Job, RecoveryReimportPlan } from '../types'
@@ -128,7 +128,7 @@ export function TorrentArchiveSection() {
         `${items.filter((item) => !item.archiveVerified).length.toLocaleString()} not archived`,
         health.path ?? '/torrent-archive',
       ].filter(Boolean).join(' · ')}
-      action={<div className="search-field compact"><Icon name="search" size={14} /><Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter archive…" /></div>}>
+      action={<div className="search-field compact"><Icon name="search" size={14} /><Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter archive…" /><ClearSearch value={query} onClear={() => setQuery('')} /></div>}>
       {error ? <EmptyState title="Could not load torrent archive" detail={error} /> : !loading && !items.length && !noTorrent.length ? <EmptyState icon="archive" title="No torrent recovery records yet" detail="Relevant qBittorrent torrents will be archived automatically when they are observed." /> : <table className="data-table archive-table"><thead><tr>
         <th><EventSortHeader label="Release" field="release" sort={archiveSort} onSort={setArchiveSort} /></th>
         <th className="archive-num"><EventSortHeader label="Size" field="size" sort={archiveSort} onSort={setArchiveSort} /></th>

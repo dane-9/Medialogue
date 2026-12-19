@@ -14,6 +14,23 @@ export function Badge({ children, tone = 'neutral', className = '' }: PropsWithC
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) { return <input className="input" {...props} /> }
 
+/** The x that empties a search field once something is typed. Goes right after the field's input, which keeps the caret. */
+export function ClearSearch({ value, onClear, disabled }: { value: string; onClear: () => void; disabled?: boolean }) {
+  if (!value || disabled) return null
+  return <button
+    type="button"
+    className="search-clear"
+    aria-label="Clear search"
+    title="Clear"
+    onClick={(event) => {
+      event.preventDefault()
+      const field = event.currentTarget.previousElementSibling
+      onClear()
+      if (field instanceof HTMLInputElement) field.focus()
+    }}
+  ><Icon name="close" size={14} /></button>
+}
+
 export function Segmented<T extends string>({ value, options, onChange, ariaLabel, disabled }: {
   value: T
   options: { value: T; label: string; tone?: 'movie' | 'show' }[]

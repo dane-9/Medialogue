@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { formatAge } from '../lib/age'
 import { Icon } from '../components/Icon'
 import { Tooltip } from '../components/Tooltip'
-import { Badge, Button, EmptyState, Input, Panel, Select } from '../components/ui'
+import { Badge, Button, ClearSearch, EmptyState, Input, Panel, Select } from '../components/ui'
 import { systemApi } from '../api/modules/system'
 import { isTaskOverdue } from '../lib/taskTiming'
 import type { Job, ScheduledTask } from '../types'
@@ -156,7 +156,7 @@ export function TasksPage() {
       {!loading && !tasks.length && <EmptyState icon="activity" title="No available tasks" detail="No background tasks are registered." />}
     </Panel>
     <Panel className="table-panel tasks-panel" title="History" note={`${historyTotal.toLocaleString()} ${query ? 'MATCHING' : 'IN TOTAL'}`} action={<div className="tasks-history-controls">
-      <div className="search-field compact"><Icon name="search" size={16} /><Input aria-label="Search history" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search history…" /></div>
+      <div className="search-field compact"><Icon name="search" size={16} /><Input aria-label="Search history" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search history…" /><ClearSearch value={search} onClear={() => setSearch('')} /></div>
       <Select aria-label="History entries per page" value={String(pageSize)} onChange={(event) => { setPageSize(Number(event.target.value)); setHistoryPage(1) }}>{HISTORY_PAGE_SIZES.map((size) => <option key={size} value={size}>{size} per page</option>)}</Select>
     </div>}>
       <div className="tasks-table-wrap"><table className="data-table tasks-table tasks-queue-table"><thead><tr><th>Name</th><th>Started</th><th>Ended</th><th>Duration</th><th>Progress</th><th>Details</th><th /></tr></thead><tbody>{jobs.map((job) => {

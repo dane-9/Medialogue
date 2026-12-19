@@ -9,7 +9,7 @@ import { Icon } from './Icon'
 import { Tooltip } from './Tooltip'
 import { MovieDownloadWizard } from './MovieDownloadWizard'
 import { ShowDownloadWizard } from './ShowDownloadWizard'
-import { Badge } from './ui'
+import { Badge, ClearSearch } from './ui'
 import imdbLogo from '../assets/imdb.svg'
 
 type Kind = 'movie' | 'show'
@@ -155,6 +155,7 @@ export function TitleSearch({ onPick, onClose, kind, initialQuery = '', currentT
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={onKeyDown}
         />
+        <ClearSearch value={query} onClear={() => setQuery('')} />
         {!kind && <div className="filter-tabs">
           <button className={scope === 'all' ? 'active' : ''} onClick={() => setScope('all')}>All</button>
           <button className={scope === 'movie' ? 'active' : ''} onClick={() => setScope('movie')}>
