@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import NamedTuple
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.domain import (
@@ -28,8 +29,25 @@ _TRACKER_PRIORITY = {
 }
 
 
-def _tracker_state(torrents: Iterable[Torrent]) -> str:
-    states = [str((torrent.tracker_summary or {}).get("state") or "unknown") for torrent in torrents]
+#: Ids per query: short enough that other requests get their turn in between.
+_IDS_PER_QUERY = 500
+
+
+class _TorrentFacts(NamedTuple):
+    id: UUID
+    archive_state: TorrentArchiveState
+    manifest_schema_version: int | None
+    tracker_state: str | None
+
+
+def _portions(ids: Iterable[UUID]) -> Iterable[list[UUID]]:
+    every = list(ids)
+    for index in range(0, len(every), _IDS_PER_QUERY):
+        yield every[index:index + _IDS_PER_QUERY]
+
+
+def _tracker_state(torrents: Iterable[_TorrentFacts]) -> str:
+    states = [str(torrent.tracker_state or "unknown") for torrent in torrents]
     states = [state if state in _TRACKER_PRIORITY else "unknown" for state in states]
     return max(states, key=lambda state: _TRACKER_PRIORITY[state], default="unknown")
 
@@ -95,32 +113,46 @@ async def release_torrent_statuses(
         if media_type == "movies"
         else ShowReleaseTorrent.show_release_id
     )
-    rows = (
-        await db.execute(
-            select(release_column, Torrent)
-            .join(Torrent, Torrent.id == link_model.torrent_id)
-            .where(release_column.in_(unique_ids))
+    # Only what is needed, and each torrent once: one torrent can belong to a
+    # thousand releases, and its stored metadata is large.
+    links: list[tuple[UUID, UUID]] = []
+    for ids in _portions(unique_ids):
+        links.extend(
+            (release_id, torrent_id)
+            for release_id, torrent_id in (
+                await db.execute(select(release_column, link_model.torrent_id).where(release_column.in_(ids)))
+            ).all()
         )
-    ).all()
-    torrent_ids = {torrent.id for _, torrent in rows}
+    facts: dict[UUID, _TorrentFacts] = {}
     present_ids: set[UUID] = set()
-    if torrent_ids:
-        present_ids = set(
+    for ids in _portions({torrent_id for _, torrent_id in links}):
+        for row in (
+            await db.execute(
+                select(
+                    Torrent.id,
+                    Torrent.archive_state,
+                    Torrent.manifest_schema_version,
+                    Torrent.tracker_summary["state"].as_string(),
+                ).where(Torrent.id.in_(ids))
+            )
+        ).all():
+            facts[row[0]] = _TorrentFacts(*row)
+        present_ids.update(
             (
                 await db.scalars(
                     select(TorrentClientObservation.torrent_id)
                     .where(
-                        TorrentClientObservation.torrent_id.in_(torrent_ids),
+                        TorrentClientObservation.torrent_id.in_(ids),
                         TorrentClientObservation.is_present.is_(True),
                     )
-                    .group_by(TorrentClientObservation.torrent_id)
-                    .having(func.count() > 0)
+                    .distinct()
                 )
             ).all()
         )
-    torrents_by_release: dict[UUID, list[Torrent]] = {release_id: [] for release_id in unique_ids}
-    for release_id, torrent in rows:
-        torrents_by_release[release_id].append(torrent)
+    torrents_by_release: dict[UUID, list[_TorrentFacts]] = {release_id: [] for release_id in unique_ids}
+    for release_id, torrent_id in links:
+        if torrent_id in facts:
+            torrents_by_release[release_id].append(facts[torrent_id])
     result: dict[UUID, MediaTorrentStatusResponse] = {}
     for release_id, torrents in torrents_by_release.items():
         archived = [
