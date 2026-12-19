@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { formatAge } from '../lib/age'
 import { Icon } from '../components/Icon'
 import { Tooltip } from '../components/Tooltip'
@@ -9,7 +9,7 @@ import { isTaskOverdue } from '../lib/taskTiming'
 import type { Job, ScheduledTask } from '../types'
 import { Page } from './shared'
 import { useLiveRefresh } from '../lib/liveRefresh'
-import { useUrlNumber, useUrlState } from '../lib/urlState'
+import { updateUrlParams, useUrlNumber } from '../lib/urlState'
 
 const HISTORY_PAGE_SIZES = [50, 100, 250, 500, 1000]
 
@@ -59,7 +59,10 @@ export function TasksPage() {
   const [historyTotal, setHistoryTotal] = useState(0)
   const [historyPages, setHistoryPages] = useState(0)
   const [historyPage, setHistoryPage] = useUrlNumber('page', 1)
-  const [search, setSearch] = useUrlState('q')
+  const [params, setParams] = useSearchParams()
+  const search = params.get('q') ?? ''
+  // In one change with the page: a page reset of its own, a moment later, could undo what was typed in between.
+  const setSearch = (value: string) => setParams((current) => updateUrlParams(current, { q: value, page: null }), { replace: true })
   const [query, setQuery] = useState(search)
   const [pageSize, setPageSize] = useState(50)
   const [loading, setLoading] = useState(true)
@@ -72,9 +75,9 @@ export function TasksPage() {
   // Typing settles for a moment before it searches.
   useEffect(() => {
     if (search === query) return
-    const timer = window.setTimeout(() => { setQuery(search); setHistoryPage(1) }, 300)
+    const timer = window.setTimeout(() => setQuery(search), 300)
     return () => window.clearTimeout(timer)
-  }, [search, query, setHistoryPage])
+  }, [search, query])
 
   // Only the newest request may update the page, so a slow one cannot overwrite a newer search.
   const requestRef = useRef(0)
