@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+import pytest
 from sqlalchemy import create_engine, inspect
 
 
@@ -151,7 +152,7 @@ def test_migration_history_is_the_fresh_baseline_then_linear_revisions() -> None
         "0007_ignored_folders.py", "0008_libraries.py", "0009_custom_filters.py",
         "0010_one_record_per_folder.py", "0011_upgrade_candidate_picked_at.py", "0012_discovery_selected_at.py", "0013_title_blocklist.py",
         "0014_upgrade_snoozes.py", "0015_kodi_devices.py", "0016_more_movie_editions.py",
-        "0017_lookup_indexes.py",
+        "0017_lookup_indexes.py", "0018_kodi_hidden.py",
     ]
 
     baseline = migrations[0].read_text(encoding="utf-8")
@@ -366,3 +367,30 @@ def test_0010_merges_duplicate_folder_records_before_making_the_path_unique() ->
         if engine is not None:
             engine.dispose()
         database_path.unlink(missing_ok=True)
+
+
+def test_0018_shows_every_existing_title_in_kodi(tmp_path) -> None:
+    import sqlite3
+
+    backend_dir = _backend_dir()
+    database_path = tmp_path / "old.db"
+    environment = {**os.environ, "MEDIALOGUE_DATABASE_URL": f"sqlite:///{database_path}"}
+
+    def run(*steps: str) -> None:
+        done = subprocess.run(["alembic", "-c", str(backend_dir / "alembic.ini"), *steps],
+                              cwd=backend_dir, env=environment, capture_output=True, text=True)
+        assert done.returncode == 0, done.stdout + done.stderr
+
+    def hidden() -> list[int]:
+        connection = sqlite3.connect(database_path)
+        try:
+            return [row[0] for row in connection.execute("SELECT kodi_hidden FROM libraries")]
+        finally:
+            connection.close()
+
+    run("upgrade", "head")
+    run("downgrade", "0017")
+    with pytest.raises(sqlite3.OperationalError):
+        hidden()
+    run("upgrade", "head")
+    assert hidden() == [0, 0]

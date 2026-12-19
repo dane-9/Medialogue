@@ -5240,8 +5240,144 @@
         "title": "KodiEpisodeFile",
         "type": "object"
       },
+      "KodiFolder": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "root": {
+            "format": "uuid",
+            "title": "Root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "name"
+        ],
+        "title": "KodiFolder",
+        "type": "object"
+      },
+      "KodiHiddenLibrary": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "movies",
+              "shows"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "title": "KodiHiddenLibrary",
+        "type": "object"
+      },
+      "KodiHiddenResponse": {
+        "description": "Everything kept out of Kodi. Titles hidden only through their library are not listed.",
+        "properties": {
+          "libraries": {
+            "items": {
+              "$ref": "#/components/schemas/KodiHiddenLibrary"
+            },
+            "title": "Libraries",
+            "type": "array"
+          },
+          "titles": {
+            "items": {
+              "$ref": "#/components/schemas/KodiHiddenTitle"
+            },
+            "title": "Titles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "libraries",
+          "titles"
+        ],
+        "title": "KodiHiddenResponse",
+        "type": "object"
+      },
+      "KodiHiddenTitle": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "media_type": {
+            "enum": [
+              "movies",
+              "shows"
+            ],
+            "title": "Media Type",
+            "type": "string"
+          },
+          "poster_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Ref"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          }
+        },
+        "required": [
+          "id",
+          "resource_id",
+          "media_type",
+          "title",
+          "year",
+          "poster_ref"
+        ],
+        "title": "KodiHiddenTitle",
+        "type": "object"
+      },
       "KodiLibraryResponse": {
         "properties": {
+          "hidden": {
+            "items": {
+              "$ref": "#/components/schemas/KodiFolder"
+            },
+            "title": "Hidden",
+            "type": "array"
+          },
           "movies": {
             "items": {
               "$ref": "#/components/schemas/KodiMovie"
@@ -5272,7 +5408,8 @@
           "revision",
           "roots",
           "movies",
-          "shows"
+          "shows",
+          "hidden"
         ],
         "title": "KodiLibraryResponse",
         "type": "object"
@@ -5574,10 +5711,61 @@
         "title": "KodiStatus",
         "type": "object"
       },
+      "KodiVisibilityRequest": {
+        "properties": {
+          "hidden": {
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 10000,
+            "minItems": 1,
+            "title": "Ids",
+            "type": "array"
+          },
+          "media_type": {
+            "enum": [
+              "movies",
+              "shows"
+            ],
+            "title": "Media Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "media_type",
+          "ids",
+          "hidden"
+        ],
+        "title": "KodiVisibilityRequest",
+        "type": "object"
+      },
+      "KodiVisibilityResponse": {
+        "properties": {
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "updated"
+        ],
+        "title": "KodiVisibilityResponse",
+        "type": "object"
+      },
       "LibraryCreate": {
         "properties": {
           "kind": {
             "$ref": "#/components/schemas/MediaType"
+          },
+          "kodi_hidden": {
+            "default": false,
+            "title": "Kodi Hidden",
+            "type": "boolean"
           },
           "name": {
             "maxLength": 256,
@@ -5827,6 +6015,11 @@
           "kind": {
             "$ref": "#/components/schemas/MediaType"
           },
+          "kodi_hidden": {
+            "default": false,
+            "title": "Kodi Hidden",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -5907,6 +6100,17 @@
                 "type": "null"
               }
             ]
+          },
+          "kodi_hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kodi Hidden"
           },
           "name": {
             "anyOf": [
@@ -7243,6 +7447,11 @@
             ],
             "title": "Incoming Progress"
           },
+          "kodi_hidden": {
+            "default": false,
+            "title": "Kodi Hidden",
+            "type": "boolean"
+          },
           "last_observed_at": {
             "anyOf": [
               {
@@ -8224,6 +8433,11 @@
               }
             ],
             "title": "Incoming Progress"
+          },
+          "kodi_hidden": {
+            "default": false,
+            "title": "Kodi Hidden",
+            "type": "boolean"
           },
           "last_observed_at": {
             "anyOf": [
@@ -12048,6 +12262,11 @@
             ],
             "title": "Incoming Progress"
           },
+          "kodi_hidden": {
+            "default": false,
+            "title": "Kodi Hidden",
+            "type": "boolean"
+          },
           "last_observed_at": {
             "anyOf": [
               {
@@ -12619,6 +12838,11 @@
               }
             ],
             "title": "Incoming Progress"
+          },
+          "kodi_hidden": {
+            "default": false,
+            "title": "Kodi Hidden",
+            "type": "boolean"
           },
           "last_observed_at": {
             "anyOf": [
@@ -20123,6 +20347,27 @@
         ]
       }
     },
+    "/api/v1/kodi/hidden": {
+      "get": {
+        "operationId": "list_hidden_api_v1_kodi_hidden_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KodiHiddenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Hidden",
+        "tags": [
+          "kodi"
+        ]
+      }
+    },
     "/api/v1/kodi/library": {
       "get": {
         "operationId": "kodi_library_api_v1_kodi_library_get",
@@ -20235,6 +20480,48 @@
           }
         },
         "summary": "Report Status",
+        "tags": [
+          "kodi"
+        ]
+      }
+    },
+    "/api/v1/kodi/visibility": {
+      "put": {
+        "description": "Keep titles out of Kodi, or let them back in. Nothing else about them changes.",
+        "operationId": "set_visibility_api_v1_kodi_visibility_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KodiVisibilityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KodiVisibilityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Visibility",
         "tags": [
           "kodi"
         ]

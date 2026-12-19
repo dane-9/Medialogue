@@ -146,6 +146,8 @@ class MovieSummaryResponse(BaseModel):
     release_count: int
     problem_count: int = 0
     poster_ref: str | None = None
+    #: Kept out of Kodi itself; its library can be hidden as well.
+    kodi_hidden: bool = False
     tags: list[TagResponse] = Field(default_factory=list)
     incoming: bool = False
     incoming_kind: IncomingKind | None = None

@@ -8,6 +8,7 @@ export const movieFilterFields = (editions: string[] = []): FilterField<Movie>[]
   { key: 'title', label: 'Title', kind: 'string', get: (movie) => movie.title },
   { key: 'year', label: 'Year', kind: 'number', get: (movie) => movie.year },
   { key: 'monitored', label: 'Monitored', kind: 'bool', get: (movie) => movie.monitored !== false },
+  { key: 'kodiHidden', label: 'Hidden from Kodi', kind: 'bool', get: (movie) => Boolean(movie.kodiHidden) },
   { key: 'status', label: 'Status', kind: 'exact', choices: ['Present', 'Missing', 'Duplicate', 'Downloading'], get: (movie) => movie.status },
   { key: 'quality', label: 'Quality', kind: 'exact', get: (movie) => movie.quality || undefined },
   // A movie with no edition reads as theatrical, so that edition is never offered.
@@ -26,6 +27,7 @@ export const showFilterFields: FilterField<Show>[] = [
   { key: 'title', label: 'Title', kind: 'string', get: (show) => show.title },
   { key: 'year', label: 'Year', kind: 'number', get: (show) => show.year },
   { key: 'monitored', label: 'Monitored', kind: 'bool', get: (show) => show.monitored !== false },
+  { key: 'kodiHidden', label: 'Hidden from Kodi', kind: 'bool', get: (show) => Boolean(show.kodiHidden) },
   { key: 'status', label: 'Status', kind: 'exact', choices: ['Present', 'Missing', 'Unreleased'], get: (show) => show.status },
   { key: 'seasons', label: 'Seasons', kind: 'number', get: (show) => show.seasons },
   { key: 'episodesPresent', label: 'Episodes present', kind: 'number', get: (show) => show.episodesPresent },

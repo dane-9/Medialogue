@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installLiveEvents, renderPage } from '../../test/pageHarness'
 import type { KodiDevice } from '../../api/modules/kodi'
 
-const api = vi.hoisted(() => ({ devices: vi.fn(), pairingCode: vi.fn(), disconnect: vi.fn() }))
+const api = vi.hoisted(() => ({ devices: vi.fn(), pairingCode: vi.fn(), disconnect: vi.fn(), hidden: vi.fn(), setVisibility: vi.fn() }))
 vi.mock('../../api/modules/kodi', () => ({ kodiApi: api }))
 
 import { KodiSettings } from './kodi'
@@ -15,7 +15,7 @@ const shield: KodiDevice = {
 }
 
 let live: ReturnType<typeof installLiveEvents>
-beforeEach(() => { vi.useFakeTimers(); live = installLiveEvents() })
+beforeEach(() => { vi.useFakeTimers(); live = installLiveEvents(); api.hidden.mockResolvedValue({ libraries: [], titles: [] }) })
 afterEach(() => { cleanup(); live.uninstall(); vi.useRealTimers(); vi.resetAllMocks() })
 const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 
@@ -42,4 +42,20 @@ it('says when removals wait for an answer on the Kodi', async () => {
   await settle()
   expect(screen.getByText('Needs your OK on the Kodi')).toBeTruthy()
   expect(screen.getByText('40 removals waiting')).toBeTruthy()
+})
+
+it('lists what is hidden, and shows a title in Kodi again', async () => {
+  api.devices.mockResolvedValue([shield])
+  const title = { id: 'uuid-1', resource_id: '14160', media_type: 'movies', title: 'Up', year: 2009, poster_ref: null }
+  api.hidden.mockResolvedValue({ libraries: [], titles: [title] })
+  renderPage(<KodiSettings />)
+  await settle()
+  expect(screen.getByRole('link', { name: 'Up' }).getAttribute('href')).toBe('/movies/14160')
+
+  api.setVisibility.mockResolvedValue({ updated: 1 })
+  api.hidden.mockResolvedValue({ libraries: [], titles: [] })
+  fireEvent.click(screen.getByRole('button', { name: 'Show in Kodi' }))
+  await settle()
+  expect(api.setVisibility).toHaveBeenCalledWith('movies', ['uuid-1'], false)
+  expect(screen.queryByRole('link', { name: 'Up' })).toBeNull()
 })

@@ -62,6 +62,8 @@ class _Entry:
 _entries: dict[tuple, _Entry] = {}
 _locks: dict[tuple[int, tuple], asyncio.Lock] = {}
 _pins: dict[tuple, Build] = {}
+#: How often each topic was dropped on its own, to notice it during a build.
+_topic_drops: dict[str, int] = {}
 _change_generation = 0
 _event_generation = 0
 _refresher_running = False
@@ -74,6 +76,16 @@ def invalidate_shared_results() -> None:
 
     global _change_generation
     _change_generation += 1
+
+
+def drop_shared_results(*topics: str) -> None:
+    """A write changed only these lists: their next read must rebuild them, the others stay."""
+
+    for topic in topics:
+        _topic_drops[topic] = _topic_drops.get(topic, 0) + 1
+    for entry in _entries.values():
+        if entry.topic in topics:
+            entry.change_generation = -1
 
 
 def mark_shared_results_stale() -> None:
@@ -122,12 +134,15 @@ def _servable(entry: _Entry | None, ttl: float) -> bool:
 
 
 async def _build_and_store(entry: _Entry, db: AsyncSession) -> Any:
-    changes, events = _change_generation, _event_generation
+    changes, events, drops = _change_generation, _event_generation, _topic_drops.get(entry.topic, 0)
     token = _building.set(True)
     try:
         value = await entry.build(db)
     finally:
         _building.reset(token)
+    # Read from before that change, which nothing else would reveal.
+    if drops != _topic_drops.get(entry.topic, 0):
+        changes = -1
     # Kept even if something changed meanwhile: requests from before that change
     # can use it, and later ones see from its generation that they cannot.
     if changes >= entry.change_generation:

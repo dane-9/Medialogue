@@ -103,6 +103,7 @@
 /* Same row shape as Media Folders and path mappings, so a session reads as
    another item in a list rather than as its own kind of card. */
 .session-list { display: grid; gap: var(--s2); padding: var(--s4); }
+.kodi-hidden-list { max-height: 420px; overflow-y: auto; }
 .session-row {
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr) auto;

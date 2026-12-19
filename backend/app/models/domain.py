@@ -205,6 +205,8 @@ class Library(TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(256), nullable=False)
     kind: Mapped[MediaType] = mapped_column(SAEnum(MediaType, native_enum=False), nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    #: Kept out of Kodi, with every title in it.
+    kodi_hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"), nullable=False)
 
 
 DEFAULT_LIBRARIES = (("Movies", MediaType.MOVIES), ("Shows", MediaType.SHOWS))
@@ -276,6 +278,8 @@ class Movie(TimestampMixin, Base):
     poster_ref: Mapped[str | None] = mapped_column(String(1024))
     original_language: Mapped[str | None] = mapped_column(String(16))
     monitored: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    #: Kept out of Kodi. A title is also hidden while its library is.
+    kodi_hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"), nullable=False)
     identity_state: Mapped[IdentityState] = mapped_column(SAEnum(IdentityState, native_enum=False), default=IdentityState.UNMATCHED, nullable=False)
     manual_identity_override: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
@@ -350,6 +354,8 @@ class Show(TimestampMixin, Base):
     poster_ref: Mapped[str | None] = mapped_column(String(1024))
     original_language: Mapped[str | None] = mapped_column(String(16))
     monitored: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    #: Kept out of Kodi. A title is also hidden while its library is.
+    kodi_hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"), nullable=False)
     identity_state: Mapped[IdentityState] = mapped_column(SAEnum(IdentityState, native_enum=False), default=IdentityState.UNMATCHED, nullable=False)
     manual_identity_override: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     metadata_refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

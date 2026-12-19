@@ -154,3 +154,58 @@ def test_the_addon_can_be_installed_from_a_folder_kodi_can_browse(client):  # no
         part = client.get(f"/kodi/{name}", headers={"Range": asked, "Accept-Encoding": "gzip"})
         assert (part.status_code, part.content) == (206, expected)
     assert client.get(f"/kodi/{name}", headers={"Range": f"bytes={len(whole)}-"}).status_code == 416
+
+
+def test_hidden_titles_leave_kodi_and_come_back(client, tmp_path):  # noqa: F811
+    headers = login(client)
+    movies_root, shows_root = str(tmp_path / "movies"), str(tmp_path / "shows")
+    create_root(client, headers, movies_root, "Movies")
+    create_root(client, headers, shows_root, "Shows", media_type="shows")
+    seed(movies_root, shows_root)
+    kodi = connect(client, headers)
+
+    def listed():
+        library = client.get("/api/v1/kodi/library", headers=kodi).json()
+        return [[item["title"] for item in library[kind]] for kind in ("movies", "shows")], [item["name"] for item in library["hidden"]]
+
+    def hide(kind, title_id, hidden):
+        response = client.put("/api/v1/kodi/visibility", headers=headers, json={"media_type": kind, "ids": [title_id], "hidden": hidden})
+        assert response.status_code == 200, response.text
+        return response.json()["updated"]
+
+    movies = {item["title"]: item for item in client.get("/api/v1/movies").json()["items"]}
+    [show] = client.get("/api/v1/shows").json()["items"]
+    assert listed() == ([["Up"], ["Lost"]], [])
+    assert not movies["Up"]["kodi_hidden"] and not show["kodi_hidden"]
+
+    assert hide("movies", movies["Up"]["id"], True) == 1
+    assert hide("movies", movies["Up"]["id"], True) == 0
+    assert hide("shows", show["id"], True) == 1
+    assert listed() == ([[], []], ["Up (2009)", "Lost"])
+    # The lists the pages show know at once, and so do the titles' own pages.
+    assert {item["title"] for item in client.get("/api/v1/movies").json()["items"] if item["kodi_hidden"]} == {"Up"}
+    assert client.get("/api/v1/shows").json()["items"][0]["kodi_hidden"]
+    assert client.get("/api/v1/movies/14160").json()["kodi_hidden"] and client.get("/api/v1/shows/4607").json()["kodi_hidden"]
+    hidden = client.get("/api/v1/kodi/hidden").json()
+    assert [(item["title"], item["media_type"], item["resource_id"]) for item in hidden["titles"]] == [
+        ("Lost", "shows", "4607"), ("Up", "movies", "14160")]
+
+    assert hide("movies", movies["Up"]["id"], False) == 1
+    assert listed() == ([["Up"], []], ["Lost"])
+
+    # A hidden library hides all of it, whatever its titles say.
+    library_id = movies["Up"]["library_id"]
+    patched = client.patch(f"/api/v1/libraries/{library_id}", headers=headers, json={"kodi_hidden": True})
+    assert patched.json()["kodi_hidden"]
+    assert listed() == ([[], []], ["Up (2009)", "Lost"])
+    assert [item["id"] for item in client.get("/api/v1/kodi/hidden").json()["libraries"]] == [library_id]
+    # Renaming leaves it as it is.
+    assert client.patch(f"/api/v1/libraries/{library_id}", headers=headers, json={"name": "Films"}).json()["kodi_hidden"]
+    client.patch(f"/api/v1/libraries/{library_id}", headers=headers, json={"kodi_hidden": False})
+    assert listed() == ([["Up"], []], ["Lost"])
+
+    # Only someone signed in decides it, not a Kodi.
+    client.cookies.clear()
+    assert client.put("/api/v1/kodi/visibility", headers=kodi, json={
+        "media_type": "movies", "ids": [movies["Up"]["id"]], "hidden": True}).status_code == 401
+    assert client.get("/api/v1/kodi/hidden", headers=kodi).status_code == 401

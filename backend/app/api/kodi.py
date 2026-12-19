@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import require_admin, require_csrf
@@ -16,17 +16,22 @@ from app.core.errors import AppError
 from app.core.security import digest_token, new_token
 from app.db.session import get_db, release_connection
 from app.models.auth import AdminUser
-from app.models.domain import KodiDevice, utcnow
+from app.models.domain import KodiDevice, Library, MediaType, Movie, Show, utcnow
 from app.schemas.kodi import (
     KodiDeviceResponse,
+    KodiHiddenLibrary,
+    KodiHiddenResponse,
+    KodiHiddenTitle,
     KodiLibraryResponse,
     KodiPairingCodeResponse,
     KodiPairRequest,
     KodiPairResponse,
     KodiStatus,
+    KodiVisibilityRequest,
+    KodiVisibilityResponse,
 )
 from app.services.kodi import ADDON_ID, PAIRING_CODE_SECONDS, addon_package, build_kodi_library, pairing_codes
-from app.services.shared_results import shared_result
+from app.services.shared_results import drop_shared_results, shared_result
 
 router = APIRouter(prefix="/kodi", tags=["kodi"])
 #: Not under /api: Kodi browses this like a folder to install the add-on.
@@ -84,6 +89,49 @@ async def kodi_library(request: Request, _: KodiDevice = Depends(require_kodi), 
     if etag in request.headers.get("If-None-Match", "").replace("W/", ""):
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers={"ETag": etag})
     return JSONResponse(library, headers={"ETag": etag})
+
+
+@router.get("/hidden", response_model=KodiHiddenResponse)
+async def list_hidden(_: AdminUser = Depends(require_admin), db: AsyncSession = Depends(get_db)) -> KodiHiddenResponse:
+    libraries = await db.scalars(select(Library).where(Library.kodi_hidden).order_by(Library.sort_order, Library.name))
+    titles: list[KodiHiddenTitle] = []
+    for model, media_type in ((Movie, "movies"), (Show, "shows")):
+        rows = await db.execute(
+            select(model.id, model.tmdb_id, model.title, model.year, model.poster_ref).where(model.kodi_hidden)
+        )
+        titles += [
+            KodiHiddenTitle(
+                id=title_id, resource_id=str(tmdb_id or title_id), media_type=media_type, title=title, year=year, poster_ref=poster,
+            )
+            for title_id, tmdb_id, title, year, poster in rows
+        ]
+    return KodiHiddenResponse(
+        libraries=[KodiHiddenLibrary(id=row.id, name=row.name, kind=row.kind.value) for row in libraries],
+        titles=sorted(titles, key=lambda item: (item.title.casefold(), item.year or 0)),
+    )
+
+
+@router.put("/visibility", response_model=KodiVisibilityResponse)
+async def set_visibility(
+    payload: KodiVisibilityRequest, _: object = Depends(require_csrf), db: AsyncSession = Depends(get_db)
+) -> KodiVisibilityResponse:
+    """Keep titles out of Kodi, or let them back in. Nothing else about them changes."""
+
+    model = Movie if payload.media_type == MediaType.MOVIES.value else Show
+    ids = list(dict.fromkeys(payload.ids))
+    updated = 0
+    for index in range(0, len(ids), 500):
+        result = await db.execute(
+            update(model)
+            .where(model.id.in_(ids[index:index + 500]), model.kodi_hidden.is_not(payload.hidden))
+            .values(kodi_hidden=payload.hidden)
+            .execution_options(synchronize_session=False)
+        )
+        updated += int(result.rowcount or 0)
+    await db.commit()
+    # Only these show it; main.py leaves the Replace and Upgrade queues alone for this path.
+    drop_shared_results("kodi", payload.media_type)
+    return KodiVisibilityResponse(updated=updated)
 
 
 @router.put("/status", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)

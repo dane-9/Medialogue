@@ -144,6 +144,7 @@ async def move_releases(
             poster_ref=metadata.poster_path,
             original_language=getattr(metadata, "original_language", None),
             monitored=source.monitored,
+            kodi_hidden=source.kodi_hidden,
             identity_state=IdentityState.MANUAL,
             manual_identity_override=True,
         )

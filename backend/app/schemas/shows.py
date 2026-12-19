@@ -156,6 +156,8 @@ class ShowSummaryResponse(BaseModel):
     episodes_missing: int
     problem_count: int = 0
     poster_ref: str | None = None
+    #: Kept out of Kodi itself; its library can be hidden as well.
+    kodi_hidden: bool = False
     revision: int
     last_observed_at: datetime | None = None
     torrent_status: MediaTorrentStatusResponse = Field(default_factory=MediaTorrentStatusResponse)

@@ -1,13 +1,16 @@
 // Kodi tab: installing the add-on, connecting a Kodi, and how each one is doing.
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { kodiApi } from '../../api/modules/kodi'
-import type { KodiDevice } from '../../api/modules/kodi'
+import { librariesApi } from '../../api/modules/libraries'
+import type { KodiDevice, KodiHidden } from '../../api/modules/kodi'
 import { useConfirm } from '../../components/Confirm'
 import { Icon } from '../../components/Icon'
 import { Note, SectionHead, failed, ok } from '../../components/settings'
 import type { Message } from '../../components/settings'
 import { Badge, Button } from '../../components/ui'
 import { formatAge } from '../../lib/age'
+import { libraryIcon, useLibraries } from '../../lib/libraries'
 
 const REFRESH_MS = 15_000
 const WAITING_MS = 3_000
@@ -40,6 +43,47 @@ function DeviceRow({ device, busy, onDisconnect }: { device: KodiDevice; busy: b
     </span>
     <Button variant="ghost" onClick={onDisconnect} disabled={busy}>Disconnect</Button>
   </div>
+}
+
+/** Everything kept out of Kodi, so nothing hidden is ever lost track of. */
+function HiddenFromKodi() {
+  const { reload: reloadLibraries } = useLibraries()
+  const [hidden, setHidden] = useState<KodiHidden | null>(null)
+  const [busy, setBusy] = useState('')
+  const [message, setMessage] = useState<Message>(null)
+  const load = useCallback(() => kodiApi.hidden().then(setHidden), [])
+  useEffect(() => { load().catch((reason) => setMessage(failed(reason, 'Could not load what is hidden.'))) }, [load])
+
+  const show = async (id: string, save: () => Promise<unknown>) => {
+    setBusy(id); setMessage(null)
+    try { await save(); await load() }
+    catch (reason) { setMessage(failed(reason, 'Could not show it in Kodi.')) }
+    finally { setBusy('') }
+  }
+  const total = (hidden?.libraries.length ?? 0) + (hidden?.titles.length ?? 0)
+  const row = (id: string, kind: 'movies' | 'shows', name: React.ReactNode, detail: string, save: () => Promise<unknown>) => <div className="session-row" key={id}>
+    <span className="session-row-icon"><Icon name={libraryIcon(kind)} size={17} /></span>
+    <span className="session-row-copy">
+      <span className="session-row-title"><strong>{name}</strong></span>
+      <span className="session-row-facts"><span>{detail}</span></span>
+    </span>
+    <Button variant="ghost" icon="eye" onClick={() => void show(id, save)} disabled={Boolean(busy)}>Show in Kodi</Button>
+  </div>
+  return <>
+    <SectionHead title="Hidden from Kodi" divided
+      description="Right-click titles in Movies or Shows to hide them, or hide a whole library under Advanced in its options. What you watched is kept."
+      status={hidden === null ? undefined : total ? `${total} hidden` : 'Nothing hidden'} />
+    <Note message={message} />
+    {total > 0 && <div className="session-list kodi-hidden-list">
+      {hidden?.libraries.map((item) => row(item.id, item.kind, item.name, 'Whole library', async () => {
+        await librariesApi.update(item.id, { kodi_hidden: false })
+        await reloadLibraries()
+      }))}
+      {hidden?.titles.map((item) => row(item.id, item.media_type, <Link to={`/${item.media_type}/${item.resource_id}`}>{item.title}</Link>,
+        [item.media_type === 'movies' ? 'Movie' : 'Show', item.year].filter(Boolean).join(' · '),
+        () => kodiApi.setVisibility(item.media_type, [item.id], false)))}
+    </div>}
+  </>
 }
 
 export function KodiSettings() {
@@ -105,6 +149,7 @@ export function KodiSettings() {
     {Boolean(devices?.length) && <div className="session-list">
       {devices?.map((device) => <DeviceRow key={device.id} device={device} busy={busy} onDisconnect={() => void disconnect(device)} />)}
     </div>}
+    <HiddenFromKodi />
     <SectionHead title="Install the add-on" divided description="Once on each Kodi. Needs Kodi 22 or newer." />
     <ol className="kodi-steps">
       <li>In Kodi, turn on <strong>Settings → System → Add-ons → Unknown sources</strong>.</li>

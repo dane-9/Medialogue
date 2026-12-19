@@ -563,6 +563,7 @@ button.monitor-mark:disabled { cursor: not-allowed; opacity: .6; }
    facts as one muted line, and the actions pinned to the card's bottom. */
 .detail-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); }
 .detail-title-row h2 { min-width: 0; }
+.detail-states { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); }
 .detail-monitor {
   display: inline-flex; flex: none; align-items: center; gap: 6px;
   height: 28px; padding: 0 var(--s3);
@@ -843,6 +844,7 @@ button.monitor-mark:disabled { cursor: not-allowed; opacity: .6; }
   border-radius: var(--r-sm);
   font: inherit;
 }
+.title-mark-kodi { border-color: var(--line-strong); color: var(--muted); background: rgba(23, 29, 37, .82); }
 .title-mark-problem { border-color: var(--err-line); color: var(--err); background: color-mix(in srgb, var(--err) 18%, rgba(23, 29, 37, .92)); }
 .title-mark-replace { border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, rgba(23, 29, 37, .92)); cursor: pointer; transition: border-color .12s, color .12s, background .12s; }
 .title-mark-replace:hover { border-color: var(--warn); color: #fff; background: color-mix(in srgb, var(--warn) 34%, rgba(23, 29, 37, .92)); }

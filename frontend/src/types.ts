@@ -58,6 +58,8 @@ export interface Movie {
   /** The database id, which upgrades and other records refer to. */
   internalId?: string
   libraryId?: string
+  /** Kept out of Kodi itself; its library can be hidden as well. */
+  kodiHidden?: boolean
   title: string
   year: number
   poster?: string
@@ -240,6 +242,8 @@ export interface Library {
   sortOrder: number
   folderCount: number
   titleCount: number
+  /** Kept out of Kodi, with every title in it. */
+  kodiHidden?: boolean
 }
 
 export interface StorageRootScan {
@@ -341,6 +345,8 @@ export interface Show {
   /** Downloads on their way, each for one season. */
   incomingDownloads?: (IncomingDownload & { seasonNumber: number })[]
   libraryId?: string
+  /** Kept out of Kodi itself; its library can be hidden as well. */
+  kodiHidden?: boolean
   internalId?: string
   title: string
   year: number

@@ -1447,6 +1447,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/kodi/hidden": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Hidden */
+        get: operations["list_hidden_api_v1_kodi_hidden_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/kodi/library": {
         parameters: {
             query?: never;
@@ -1508,6 +1525,26 @@ export interface paths {
         get?: never;
         /** Report Status */
         put: operations["report_status_api_v1_kodi_status_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kodi/visibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Visibility
+         * @description Keep titles out of Kodi, or let them back in. Nothing else about them changes.
+         */
+        put: operations["set_visibility_api_v1_kodi_visibility_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -5148,8 +5185,66 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** KodiFolder */
+        KodiFolder: {
+            /** Name */
+            name: string;
+            /**
+             * Root
+             * Format: uuid
+             */
+            root: string;
+        };
+        /** KodiHiddenLibrary */
+        KodiHiddenLibrary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "movies" | "shows";
+            /** Name */
+            name: string;
+        };
+        /**
+         * KodiHiddenResponse
+         * @description Everything kept out of Kodi. Titles hidden only through their library are not listed.
+         */
+        KodiHiddenResponse: {
+            /** Libraries */
+            libraries: components["schemas"]["KodiHiddenLibrary"][];
+            /** Titles */
+            titles: components["schemas"]["KodiHiddenTitle"][];
+        };
+        /** KodiHiddenTitle */
+        KodiHiddenTitle: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Media Type
+             * @enum {string}
+             */
+            media_type: "movies" | "shows";
+            /** Poster Ref */
+            poster_ref: string | null;
+            /** Resource Id */
+            resource_id: string;
+            /** Title */
+            title: string;
+            /** Year */
+            year: number | null;
+        };
         /** KodiLibraryResponse */
         KodiLibraryResponse: {
+            /** Hidden */
+            hidden: components["schemas"]["KodiFolder"][];
             /** Movies */
             movies: components["schemas"]["KodiMovie"][];
             /** Revision */
@@ -5281,9 +5376,31 @@ export interface components {
              */
             waiting_removals: number;
         };
+        /** KodiVisibilityRequest */
+        KodiVisibilityRequest: {
+            /** Hidden */
+            hidden: boolean;
+            /** Ids */
+            ids: string[];
+            /**
+             * Media Type
+             * @enum {string}
+             */
+            media_type: "movies" | "shows";
+        };
+        /** KodiVisibilityResponse */
+        KodiVisibilityResponse: {
+            /** Updated */
+            updated: number;
+        };
         /** LibraryCreate */
         LibraryCreate: {
             kind: components["schemas"]["MediaType"];
+            /**
+             * Kodi Hidden
+             * @default false
+             */
+            kodi_hidden: boolean;
             /** Name */
             name: string;
         };
@@ -5380,6 +5497,11 @@ export interface components {
              */
             id: string;
             kind: components["schemas"]["MediaType"];
+            /**
+             * Kodi Hidden
+             * @default false
+             */
+            kodi_hidden: boolean;
             /** Name */
             name: string;
             /** Sort Order */
@@ -5424,6 +5546,8 @@ export interface components {
         /** LibraryUpdate */
         LibraryUpdate: {
             kind?: components["schemas"]["MediaType"] | null;
+            /** Kodi Hidden */
+            kodi_hidden?: boolean | null;
             /** Name */
             name?: string | null;
         };
@@ -5897,6 +6021,11 @@ export interface components {
             incoming_kind?: ("replacement" | "release") | null;
             /** Incoming Progress */
             incoming_progress?: number | null;
+            /**
+             * Kodi Hidden
+             * @default false
+             */
+            kodi_hidden: boolean;
             /** Last Observed At */
             last_observed_at?: string | null;
             /** Library Id */
@@ -6226,6 +6355,11 @@ export interface components {
             incoming_kind?: ("replacement" | "release") | null;
             /** Incoming Progress */
             incoming_progress?: number | null;
+            /**
+             * Kodi Hidden
+             * @default false
+             */
+            kodi_hidden: boolean;
             /** Last Observed At */
             last_observed_at?: string | null;
             /** Library Id */
@@ -7456,6 +7590,11 @@ export interface components {
             incoming_downloads?: components["schemas"]["ShowIncomingDownloadResponse"][];
             /** Incoming Progress */
             incoming_progress?: number | null;
+            /**
+             * Kodi Hidden
+             * @default false
+             */
+            kodi_hidden: boolean;
             /** Last Observed At */
             last_observed_at?: string | null;
             /** Library Id */
@@ -7664,6 +7803,11 @@ export interface components {
             incoming_count: number;
             /** Incoming Progress */
             incoming_progress?: number | null;
+            /**
+             * Kodi Hidden
+             * @default false
+             */
+            kodi_hidden: boolean;
             /** Last Observed At */
             last_observed_at?: string | null;
             /** Library Id */
@@ -11555,6 +11699,26 @@ export interface operations {
             };
         };
     };
+    list_hidden_api_v1_kodi_hidden_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KodiHiddenResponse"];
+                };
+            };
+        };
+    };
     kodi_library_api_v1_kodi_library_get: {
         parameters: {
             query?: never;
@@ -11647,6 +11811,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_visibility_api_v1_kodi_visibility_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KodiVisibilityRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KodiVisibilityResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

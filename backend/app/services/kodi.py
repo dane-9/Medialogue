@@ -18,12 +18,13 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.domain import (
     Episode,
     EpisodeMediaMap,
+    Library,
     MediaDirectory,
     MediaFile,
     MediaRole,
@@ -88,7 +89,13 @@ def _child_of(root_path: str, directory_path: str) -> str | None:
 
 
 async def build_kodi_library(db: AsyncSession) -> dict[str, Any]:
-    """Every title with media on disk, with the folders holding it."""
+    """Every title with media on disk, with the folders holding it.
+
+    Titles kept out of Kodi are only named by folder, under ``hidden``: the
+    add-on then knows they left on purpose.
+    """
+
+    hidden: list[dict[str, str]] = []
 
     roots = {
         root.id: root
@@ -107,7 +114,9 @@ async def build_kodi_library(db: AsyncSession) -> dict[str, Any]:
         select(
             Movie.id, Movie.title, Movie.year, Movie.tmdb_id,
             MediaDirectory.storage_root_id, MediaDirectory.resolved_path, MovieRelease.effective_edition,
+            or_(Movie.kodi_hidden, Library.kodi_hidden),
         )
+        .join(Library, Library.id == Movie.library_id)
         .join(MovieRelease, MovieRelease.movie_id == Movie.id)
         .join(MediaDirectory, MediaDirectory.movie_release_id == MovieRelease.id)
         .join(MediaFile, MediaFile.media_directory_id == MediaDirectory.id)
@@ -115,9 +124,12 @@ async def build_kodi_library(db: AsyncSession) -> dict[str, Any]:
         .distinct()
         .order_by(Movie.sort_title, Movie.id, MediaDirectory.resolved_path)
     )
-    for movie_id, title, year, tmdb_id, root_id, path, edition in rows:
+    for movie_id, title, year, tmdb_id, root_id, path, edition, is_hidden in rows:
         name = _child_of(roots[root_id].resolved_root_path, path)
         if name is None:
+            continue
+        if is_hidden:
+            hidden.append({"root": str(root_id), "name": name})
             continue
         movie = movies.setdefault(movie_id, {"title": title, "year": year, "tmdb_id": tmdb_id, "folders": []})
         movie["folders"].append({"root": str(root_id), "name": name, "edition": (edition or "").strip() or None})
@@ -137,7 +149,9 @@ async def build_kodi_library(db: AsyncSession) -> dict[str, Any]:
             Show.id, Show.title, Show.year, Show.tmdb_id,
             MediaDirectory.id, MediaDirectory.storage_root_id, MediaDirectory.resolved_path,
             MediaFile.id, MediaFile.relative_path,
+            or_(Show.kodi_hidden, Library.kodi_hidden),
         )
+        .join(Library, Library.id == Show.library_id)
         .join(ShowRelease, ShowRelease.show_id == Show.id)
         .join(MediaDirectory, MediaDirectory.show_release_id == ShowRelease.id)
         .join(MediaFile, MediaFile.media_directory_id == MediaDirectory.id)
@@ -148,15 +162,18 @@ async def build_kodi_library(db: AsyncSession) -> dict[str, Any]:
         )
         .order_by(Show.title, Show.id, MediaDirectory.resolved_path, MediaFile.relative_path)
     )
-    for show_id, title, year, tmdb_id, directory_id, root_id, path, file_id, relative_path in rows:
+    for show_id, title, year, tmdb_id, directory_id, root_id, path, file_id, relative_path, is_hidden in rows:
         folder = folders.get(directory_id)
         if folder is None:
             name = _child_of(roots[root_id].resolved_root_path, path)
             if name is None:
                 continue
             folder = folders[directory_id] = {"root": str(root_id), "name": name, "files": []}
-            show = shows.setdefault(show_id, {"title": title, "year": year, "tmdb_id": tmdb_id, "folders": []})
-            show["folders"].append(folder)
+            if is_hidden:
+                hidden.append({"root": str(root_id), "name": name})
+            else:
+                show = shows.setdefault(show_id, {"title": title, "year": year, "tmdb_id": tmdb_id, "folders": []})
+                show["folders"].append(folder)
         # An unmapped file is listed without numbers: it is on disk, so Kodi may
         # keep it, but nothing says Kodi should be able to add it.
         folder["files"].append({"path": relative_path.replace("\\", "/"), "episodes": numbers.get(file_id, [])})
@@ -174,6 +191,7 @@ async def build_kodi_library(db: AsyncSession) -> dict[str, Any]:
         ],
         "movies": list(movies.values()),
         "shows": list(shows.values()),
+        "hidden": hidden,
     }
     digest = hashlib.sha256(json.dumps(library, sort_keys=True).encode("utf-8")).hexdigest()[:32]
     return {"revision": digest, **library}

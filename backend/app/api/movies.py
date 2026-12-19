@@ -683,6 +683,7 @@ def _summary(
         title=movie.title,
         year=movie.year,
         monitored=movie.monitored,
+        kodi_hidden=movie.kodi_hidden,
         identity_state=movie.identity_state.value,
         state=state,
         current_quality=current.quality_definition.name if current and current.quality_definition else None,

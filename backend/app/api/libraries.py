@@ -84,6 +84,7 @@ async def create_library(
     library = Library(
         name=payload.name,
         kind=MediaType(payload.kind.value),
+        kodi_hidden=payload.kodi_hidden,
         sort_order=int(await db.scalar(select(func.max(Library.sort_order))) or 0) + 1,
     )
     db.add(library)
@@ -140,6 +141,8 @@ async def update_library(
             )
         await _ensure_not_last_of_kind(db, library, "changing its type")
         library.kind = MediaType(payload.kind.value)
+    if payload.kodi_hidden is not None:
+        library.kodi_hidden = payload.kodi_hidden
     await _commit_named(db)
     return await _response(db, library)
 

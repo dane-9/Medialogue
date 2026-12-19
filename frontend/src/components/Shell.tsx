@@ -19,6 +19,8 @@ import { useLiveRefresh } from '../lib/liveRefresh'
 import { LibrariesProvider, useLibraries } from '../lib/libraries'
 import type { Library } from '../types'
 import { LibraryDialog } from './LibraryDialog'
+import { kodiApi } from '../api/modules/kodi'
+import { KodiConnectedContext } from '../lib/kodi'
 import { LibraryNav, TitlebarMenu } from './LibraryNav'
 
 const problemEvents = ['problem.created', 'problem.updated', 'problem.resolved', 'problem.deleted']
@@ -78,6 +80,7 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
   const [searchOpen, setSearchOpen] = useState(false)
   const [health, setHealth] = useState<HealthIndicator[]>(fallbackHealth)
   const [plexAvailable, setPlexAvailable] = useState(false)
+  const [kodiConnected, setKodiConnected] = useState(false)
   const problemCount = useSidebarCount('problems')
   const newMediaCount = useSidebarCount('newMedia')
   const upgradeCount = useSidebarCount('upgrades')
@@ -124,7 +127,8 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
   const refreshPlexAvailability = () => integrationsApi.plexConfiguration().then((configuration) => {
     setPlexAvailable(configuration.configured && configuration.enabled && configuration.token_configured)
   }).catch(() => undefined)
-  const refreshHealthAndPlex = () => { void refreshHealth(); void refreshPlexAvailability() }
+  const refreshKodi = () => kodiApi.devices().then((devices) => setKodiConnected(devices.length > 0)).catch(() => undefined)
+  const refreshHealthAndPlex = () => { void refreshHealth(); void refreshPlexAvailability(); void refreshKodi() }
   // Every job reports on job.status, the health sweep included, and the
   // Upgrade and Replace Media counts are not cheap: only a finished job that
   // can change them refreshes the badges.
@@ -183,7 +187,7 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
   const libraryOnScreen = location.pathname.startsWith('/library/') ? libraries?.find((library) => location.pathname === `/library/${library.id}`) : undefined
   const currentTitle = libraryOnScreen ? libraryOnScreen.name : location.pathname.startsWith('/movies') ? 'Movies' : location.pathname.startsWith('/shows') ? 'Shows' : location.pathname.startsWith('/new-media') ? 'New Media' : location.pathname.startsWith('/replace-media') ? 'Replace Media' : location.pathname.startsWith('/upgrade-media') ? 'Upgrade Media' : location.pathname.startsWith('/downloads') ? 'Downloads' : location.pathname.startsWith('/blocklist') ? 'Blocklist' : location.pathname.startsWith('/problems') ? 'Problems' : location.pathname.startsWith('/backups') ? 'Backups' : location.pathname.startsWith('/custom-formats') ? 'Custom Formats' : location.pathname.startsWith('/quality-profiles') ? 'Quality Profiles' : location.pathname.startsWith('/tasks') ? 'Tasks' : location.pathname.startsWith('/events') ? 'Events' : location.pathname.startsWith('/settings') ? 'Settings' : 'Medialogue'
 
-  return <PlexAvailableContext.Provider value={plexAvailable}><PageTopbarHostContext.Provider value={pageTopbarHost}><div className={`app-shell ${navOpen ? 'nav-open' : ''}`}>
+  return <KodiConnectedContext.Provider value={kodiConnected}><PlexAvailableContext.Provider value={plexAvailable}><PageTopbarHostContext.Provider value={pageTopbarHost}><div className={`app-shell ${navOpen ? 'nav-open' : ''}`}>
     <div className="nav-scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
     <aside className="sidebar" id="app-sidebar">
       <div className="brand" onContextMenu={(event) => { event.preventDefault(); setTitlebarMenu({ x: event.clientX, y: event.clientY }) }}>
@@ -228,7 +232,7 @@ function Shell({ children, onLogout }: { children: React.ReactNode; onLogout: ()
         if (!libraryDialog.library) navigate(`/library/${saved.id}`)
       }}
     />}
-  </div></PageTopbarHostContext.Provider></PlexAvailableContext.Provider>
+  </div></PageTopbarHostContext.Provider></PlexAvailableContext.Provider></KodiConnectedContext.Provider>
 }
 
 function NavSection({ items }: { items: Array<{ to: string; label: string; icon: Parameters<typeof Icon>[0]['name']; count?: number; alert?: boolean; tone?: 'ok' }> }) {

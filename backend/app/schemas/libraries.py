@@ -19,6 +19,7 @@ def _clean_name(value: str | None) -> str | None:
 class LibraryCreate(BaseModel):
     name: str = Field(min_length=1, max_length=256)
     kind: MediaType
+    kodi_hidden: bool = False
 
     _name = field_validator("name")(_clean_name)
 
@@ -26,6 +27,8 @@ class LibraryCreate(BaseModel):
 class LibraryUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=256)
     kind: MediaType | None = None
+    #: Keep every title in it out of Kodi.
+    kodi_hidden: bool | None = None
 
     _name = field_validator("name")(_clean_name)
 
@@ -50,5 +53,6 @@ class LibraryResponse(ORMModel):
     sort_order: int
     folder_count: int = 0
     title_count: int = 0
+    kodi_hidden: bool = False
     created_at: datetime
     updated_at: datetime

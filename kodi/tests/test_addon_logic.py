@@ -118,6 +118,34 @@ def test_many_removals_at_once_wait_for_a_yes():
     assert kept.empty and not kept.waiting
 
 
+def test_titles_hidden_in_medialogue_go_without_asking():
+    many = [movie(number, number, f"M{number}/a.mkv") for number in range(1, 41)]
+    lost = [episode(number, 2, 1, number, f"Lost/{number}.mkv") for number in range(1, 80)]
+    everything = kodi(many, [show(2, 5, "Lost")], lost)
+    wanted = library([("M", number, f"M{number}") for number in range(21, 41)])
+    wanted["hidden"] = [{"root": "m", "name": f"M{number}"} for number in range(1, 21)] + [{"root": "s", "name": "Lost"}]
+    plan = make_plan(wanted, everything, ROOTS)
+    assert len(removed(plan)) == 20 + 79 + 1 and ("show", 2) in removed(plan)
+    assert not plan.waiting and not plan.scans
+
+    # Also when the person once chose to keep them on this Kodi.
+    keep = [item["key"] for item in plan.removals]
+    assert removed(make_plan(wanted, everything, ROOTS, keep=keep)) == removed(plan)
+
+    # Others that go at the same time are still asked about.
+    wanted["movies"] = wanted["movies"][15:]
+    plan = make_plan(wanted, everything, ROOTS)
+    assert len(plan.waiting) == 15 and len(removed(plan)) == 100
+
+
+def test_a_hidden_title_keeps_what_you_watched_for_when_it_returns():
+    memory = {}
+    watched.update(memory, kodi([movie(1, 603, "Up/a.mkv", playcount=1)]))
+    assert watched.update(memory, kodi()) == []
+    restored = watched.update(memory, kodi([movie(7, 603, "Up/a.mkv")]))
+    assert [(kind, number, state["playcount"]) for kind, number, state, _ in restored] == [("movie", 7, 1)]
+
+
 def test_an_emptied_medialogue_does_not_empty_kodi():
     plan = make_plan(library(), kodi([movie(1, 1, "A/a.mkv"), movie(2, 2, "B/b.mkv")],
                                      [show(2, 5, "Lost")], [episode(1, 2, 1, 1, "Lost/1.mkv"), episode(2, 2, 1, 2, "Lost/2.mkv")]), ROOTS)

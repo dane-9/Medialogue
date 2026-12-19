@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { librariesApi } from '../api/modules/libraries'
 import { storageApi } from '../api/modules/storage'
 import { libraryIcon } from '../lib/libraries'
+import { useKodiConnected } from '../lib/kodi'
 import type { Library, StorageRoot } from '../types'
 import { Icon } from './Icon'
 import { Modal } from './Modal'
@@ -28,6 +29,8 @@ export function LibraryDialog({ library, libraries, onClose, onSaved }: {
   const [tab, setTab] = useState<Tab>('general')
   const [name, setName] = useState(library?.name ?? '')
   const [kind, setKind] = useState<Library['kind']>(library?.kind ?? 'movies')
+  const kodiConnected = useKodiConnected()
+  const [kodiHidden, setKodiHidden] = useState(library?.kodiHidden ?? false)
   const [roots, setRoots] = useState<StorageRoot[] | null>(null)
   const [checked, setChecked] = useState<Set<string>>(new Set())
   const [saving, setSaving] = useState(false)
@@ -72,10 +75,13 @@ export function LibraryDialog({ library, libraries, onClose, onSaved }: {
     setSaving(true); setError('')
     try {
       let saved = library
-        ? (trimmed !== library.name || kind !== library.kind
-          ? await librariesApi.update(library.id, { ...(trimmed !== library.name ? { name: trimmed } : {}), ...(kind !== library.kind ? { kind } : {}) })
+        ? (trimmed !== library.name || kind !== library.kind || kodiHidden !== Boolean(library.kodiHidden)
+          ? await librariesApi.update(library.id, {
+            ...(trimmed !== library.name ? { name: trimmed } : {}), ...(kind !== library.kind ? { kind } : {}),
+            ...(kodiHidden !== Boolean(library.kodiHidden) ? { kodi_hidden: kodiHidden } : {}),
+          })
           : library)
-        : await librariesApi.create(trimmed, kind)
+        : await librariesApi.create(trimmed, kind, kodiHidden)
       const wanted = ofKind.filter((root) => checked.has(root.id)).map((root) => root.id)
       const current = (roots ?? []).filter((root) => library && root.library_id === library.id).map((root) => root.id)
       const changed = wanted.length !== current.length || wanted.some((id) => !current.includes(id))
@@ -164,7 +170,12 @@ export function LibraryDialog({ library, libraries, onClose, onSaved }: {
         {tab === 'folders' && <p className="library-dialog-note">A media folder is in one library at most. Checking one that is in another library moves it here, with its titles.</p>}
 
         {tab === 'advanced' && <SettingsGroup legend="Advanced">
-          <div className="library-folder-empty">Nothing here yet.</div>
+          {kodiConnected || kodiHidden
+            ? <Field label="Kodi" help={`Hidden: Kodi shows none of its ${kind}, including ones added later. Your files are not touched.`}>
+              <Segmented ariaLabel="Kodi" value={kodiHidden ? 'hidden' : 'shown'} onChange={(value) => setKodiHidden(value === 'hidden')}
+                options={[{ value: 'shown', label: 'Shown' }, { value: 'hidden', label: 'Hidden' }]} />
+            </Field>
+            : <div className="library-folder-empty">Nothing here yet.</div>}
         </SettingsGroup>}
       </div>
     </div>

@@ -47,7 +47,8 @@ The Medialogue add-on keeps Kodi's movies and shows the same as Medialogue's: ti
 - **Kodi plays your files itself**, over WebDAV, SMB or whatever it already uses. Setup finds which of its folders is which media folder. Entries keep those addresses, so skin playlists that filter on an address keep working.
 - **It is one way.** Nothing done in Kodi changes Medialogue, and the add-on never touches media files.
 - **Editions keep their names.** Several editions of a movie are versions of one entry in Kodi, named as in Medialogue, each with its own watched state. Kodi has no official way to name a version, so the add-on sets that label in Kodi's local video database; a shared MySQL library keeps Kodi's own names.
-- **Large removals wait.** If many titles would leave Kodi at once, the add-on asks on that Kodi first.
+- **Large removals wait.** If many titles would leave Kodi at once, the add-on asks on that Kodi first. Titles you hide yourself go without asking.
+- **Hide what Kodi should not show.** Right-click titles in Movies or Shows and choose **Hide from Kodi**, or hide a whole library under **Advanced** in its options. **Settings → Kodi** lists everything hidden. Files, torrents and monitoring are not affected, and watched state is back when a title is.
 - **Moved the server?** Run the add-on's **Set up again** and choose the new addresses. Watched state moves along.
 
 The add-on is in `kodi/service.medialogue`. Raise the version in its `addon.xml` with every change, then install the new ZIP over the old one.

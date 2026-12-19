@@ -100,3 +100,38 @@ class KodiLibraryResponse(BaseModel):
     roots: list[KodiRoot]
     movies: list[KodiMovie]
     shows: list[KodiShow]
+    #: Folders of titles hidden on purpose, so removing them needs no confirmation.
+    hidden: list[KodiFolder]
+
+
+class KodiVisibilityRequest(BaseModel):
+    media_type: Literal["movies", "shows"]
+    ids: list[UUID] = Field(min_length=1, max_length=10_000)
+    hidden: bool
+
+
+class KodiVisibilityResponse(BaseModel):
+    updated: int
+
+
+class KodiHiddenLibrary(BaseModel):
+    id: UUID
+    name: str
+    kind: Literal["movies", "shows"]
+
+
+class KodiHiddenTitle(BaseModel):
+    id: UUID
+    #: What the title's page is opened with.
+    resource_id: str
+    media_type: Literal["movies", "shows"]
+    title: str
+    year: int | None
+    poster_ref: str | None
+
+
+class KodiHiddenResponse(BaseModel):
+    """Everything kept out of Kodi. Titles hidden only through their library are not listed."""
+
+    libraries: list[KodiHiddenLibrary]
+    titles: list[KodiHiddenTitle]

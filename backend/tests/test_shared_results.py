@@ -125,6 +125,29 @@ def test_only_writes_that_can_change_the_lists_make_them_unusable(method, path, 
     assert changes_shared_lists("GET", path) is False
 
 
+async def test_dropping_one_list_rebuilds_only_that_one(published):
+    movies, queue = _Builder(["shown"]), _Builder(["queue"])
+    await module.shared_result(("movies", None), None, movies)
+    await module.shared_result(("queue",), None, queue)
+    movies.value = ["hidden"]
+    module.drop_shared_results("movies")
+    assert await module.shared_result(("movies", None), None, movies) == ["hidden"]
+    assert await module.shared_result(("queue",), None, queue) == ["queue"]
+    assert (movies.calls, queue.calls) == (2, 1)
+
+
+async def test_a_list_dropped_while_it_is_first_built_is_not_kept(published):
+    async def build(_db):
+        calls.append(1)
+        if len(calls) == 1:
+            module.drop_shared_results("movies")
+        return len(calls)
+
+    calls: list[int] = []
+    assert await module.shared_result(("movies",), None, build) == 1
+    assert await module.shared_result(("movies",), None, build) == 2
+
+
 async def test_a_burst_of_changes_rebuilds_once_per_gap(published):
     build = _Builder(["a"])
     await module.shared_result(("movies",), None, build)

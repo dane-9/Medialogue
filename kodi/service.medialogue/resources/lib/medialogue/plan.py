@@ -1,6 +1,6 @@
 """Deciding what has to change in Kodi. No Kodi calls in here.
 
-``library`` is what Medialogue sent. ``kodi`` is what Kodi has now:
+``library`` is what Medialogue sent, with the folders of hidden titles apart. ``kodi`` is what Kodi has now:
     movies:   [{id, title, tmdb, files: [path, ...]}]   every version's file
     shows:    [{id, title, tmdb, path}]
     episodes: [{id, show, season, episode, file}]
@@ -76,14 +76,16 @@ def wanted_folders(titles, usable):
 
 def make_plan(library, kodi, roots, retired=(), keep=(), approved=()):
     plan = Plan()
+    # Titles hidden in Medialogue: going is the point, so nothing is asked.
+    hidden = {(folder['root'], _nfc(folder['name'])) for folder in library.get('hidden', ())}
     where = _Locator(library, roots, retired)
     keep, approved = set(keep), set(approved)
-    _plan_movies(plan, library, kodi, where, keep, approved)
-    _plan_shows(plan, library, kodi, where, keep, approved)
+    _plan_movies(plan, library, kodi, where, keep, approved, hidden)
+    _plan_shows(plan, library, kodi, where, keep, approved, hidden)
     return plan
 
 
-def _plan_movies(plan, library, kodi, where, keep, approved):
+def _plan_movies(plan, library, kodi, where, keep, approved, hidden):
     wanted = wanted_folders(library['movies'], where.usable)
     wanted_ids = {title['tmdb_id'] for title, _ in wanted.values() if title['tmdb_id']}
     present = set()
@@ -109,13 +111,14 @@ def _plan_movies(plan, library, kodi, where, keep, approved):
                                    'title': wanted[good[0]][0]['title'], 'key': '/'.join(good[0])})
             continue
         key = next(normalize(path) for path, place in zip(movie['files'], places) if place not in wanted)
-        if key in keep:
+        on_purpose = all(place in hidden for place in bad)
+        if key in keep and not on_purpose:
             continue
         # Kodi files every copy of a movie under one entry and only removes the
         # whole entry, so the copies that stay are scanned again afterwards.
         present.difference_update(good)
         gone.append(({'kind': 'movie', 'id': movie['id'], 'title': movie['title'], 'key': key, 'rescan': bool(good)},
-                     bool(good) or movie['tmdb'] in wanted_ids))
+                     on_purpose or bool(good) or movie['tmdb'] in wanted_ids))
     _queue(plan, gone, managed, MOVIES_AT_ONCE, approved)
     waiting = {item['id'] for item in plan.waiting if item['kind'] == 'movie'}
     if waiting:
@@ -128,7 +131,7 @@ def _plan_movies(plan, library, kodi, where, keep, approved):
             plan.missing[place] = ['movie']
 
 
-def _plan_shows(plan, library, kodi, where, keep, approved):
+def _plan_shows(plan, library, kodi, where, keep, approved, hidden):
     wanted = wanted_folders(library['shows'], where.usable)
     wanted_ids = {title['tmdb_id'] for title, _ in wanted.values() if title['tmdb_id']}
     files = {
@@ -161,14 +164,14 @@ def _plan_shows(plan, library, kodi, where, keep, approved):
                     entry = counts.setdefault(title['tmdb_id'], [0, title['title'], place])
                     entry[0] += 1
                 continue
-        if path in keep:
+        if path in keep and place not in hidden:
             staying[show] = staying.get(show, 0) + 1
             continue
         known = shows.get(show, {})
         name = '{} {}x{:02d}'.format(known.get('title', ''), episode['season'], episode['episode']).strip()
         leaving.setdefault(show, []).append(path)
         gone.append(({'kind': 'episode', 'id': episode['id'], 'title': name, 'key': path},
-                     known.get('tmdb') in wanted_ids))
+                     place in hidden or known.get('tmdb') in wanted_ids))
     _queue(plan, gone, managed, EPISODES_AT_ONCE, approved)
 
     waiting = {item['key'] for item in plan.waiting}
@@ -177,7 +180,7 @@ def _plan_shows(plan, library, kodi, where, keep, approved):
             continue
         path = normalize(show['path'])
         place = where.find(path) if path else None
-        if place is None or place in wanted or path in keep:
+        if place is None or place in wanted or (path in keep and place not in hidden):
             continue
         plan.removals.append({'kind': 'show', 'id': show['id'], 'title': show['title'], 'key': path})
 
