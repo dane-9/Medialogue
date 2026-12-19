@@ -14,7 +14,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.db import session as db_session
 from app.integrations.qbittorrent import TorrentObservation
-from app.models.domain import AssociationType, Event, ParseEvidence, ReleaseState, ShowRelease, ShowReleaseTorrent
+from app.models.domain import AssociationType, Event, ParseEvidence, ReleaseScope, ReleaseState, ShowRelease, ShowReleaseTorrent
 from tests.test_show_packs import (  # noqa: F401
     FakeQBitBehavior,
     client,
@@ -145,6 +145,52 @@ def test_a_season_pack_leaves_no_current_release_without_files(client, monkeypat
 
     assert asyncio.run(old_leftover()) == 3
     assert asyncio.run(torrentless()) == (0, 0)
+
+
+def test_a_file_with_an_unknown_episode_number_gets_no_empty_release(client, monkeypatch, tmp_path):  # noqa: F811
+    """Each check recorded one more, listed as a missing season in Replace Media."""
+
+    from app.services.replacements import release_problems
+    from app.services.shows import retire_empty_releases
+
+    root = tmp_path / "shows"
+    folder = root / "Dollface"
+    folder.mkdir(parents=True)
+    for number in (1, 2, 99):
+        (folder / f"Dollface.S01E{number:02d}.2160p.DSNP.WEB-DL.DDP5.1.H.265-HONE.mkv").write_bytes(b"x")
+    headers, configured, _poll = setup(client, monkeypatch, root, [])
+
+    async def releases() -> list[tuple[str, str]]:
+        async with db_session.async_session_factory() as db:
+            rows = (await db.scalars(select(ShowRelease).order_by(ShowRelease.raw_release_name))).all()
+            return [(row.raw_release_name[9:15], row.release_state.value) for row in rows]
+
+    scan(client, headers, configured["id"])
+    states = dict(asyncio.run(releases()))
+    assert list(states) == ["S01E01", "S01E02"] and len(asyncio.run(releases())) == 2
+
+    # A lost file keeps its record, so its release stays missing.
+    next(folder.glob("*S01E02*")).unlink()
+    for _ in range(4):
+        scan(client, headers, configured["id"])
+
+    async def leftovers() -> tuple[int, int]:
+        async with db_session.async_session_factory() as db:
+            known = await db.scalar(select(ShowRelease).where(ShowRelease.raw_release_name.contains("S01E01")))
+            for name, snapshot in (("empty", {}), ("empty", {"incoming": False}), ("arriving", {"incoming": True})):
+                db.add(ShowRelease(
+                    show_id=known.show_id, season_id=known.season_id, raw_release_name=name,
+                    release_scope=ReleaseScope.EPISODE, release_state=ReleaseState.MISSING, parse_snapshot=snapshot,
+                ))
+            await db.flush()
+            retired = await retire_empty_releases(db)
+            await db.commit()
+            missing = (await db.scalars(select(ShowRelease.raw_release_name).where(
+                ShowRelease.release_state == ReleaseState.MISSING).order_by(ShowRelease.raw_release_name))).all()
+            assert [name[:8] for name in missing] == ["Dollface", "arriving"]
+            return retired, len((await release_problems(db))[0])
+
+    assert asyncio.run(leftovers())[0] == 2
 
 
 def test_an_unchanged_season_pack_is_not_gone_through_again(client, monkeypatch, tmp_path):  # noqa: F811

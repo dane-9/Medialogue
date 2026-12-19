@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -253,14 +253,28 @@ async def retire_empty_releases(db: AsyncSession, show_id: UUID | None = None) -
     A scan records the files of a season one by one; when their season pack is
     found later it takes the files over. What is left has no file, no folder
     and no torrent, and would be reported as media without a torrent.
+
+    A missing one that never had a file goes too: older versions recorded one,
+    at every check, for a file whose episode number the show does not have. A
+    file that was really lost is still recorded, and a download on its way is
+    marked as incoming.
     """
+
+    link = select(ShowReleaseTorrent.id).where(ShowReleaseTorrent.show_release_id == ShowRelease.id)
 
     statement = (
         update(ShowRelease)
         .where(
-            ShowRelease.release_state == ReleaseState.CURRENT,
+            or_(
+                and_(ShowRelease.release_state == ReleaseState.CURRENT, ~link.exists()),
+                and_(
+                    ShowRelease.release_state == ReleaseState.MISSING,
+                    ShowRelease.release_scope.in_([ReleaseScope.EPISODE, ReleaseScope.MULTI_EPISODE]),
+                    ~link.where(ShowReleaseTorrent.association_type == AssociationType.INCOMING).exists(),
+                    func.coalesce(func.json_extract(ShowRelease.parse_snapshot, "$.incoming"), 0) == 0,
+                ),
+            ),
             ~select(EpisodeMediaMap.id).where(EpisodeMediaMap.show_release_id == ShowRelease.id).exists(),
-            ~select(ShowReleaseTorrent.id).where(ShowReleaseTorrent.show_release_id == ShowRelease.id).exists(),
             ~select(MediaDirectory.id).where(MediaDirectory.show_release_id == ShowRelease.id).exists(),
         )
         .values(release_state=ReleaseState.REMOVED)
@@ -1192,6 +1206,22 @@ async def _reconcile_show_directory(
             continue
         season = await _ensure_season(db, show, season_number)
 
+        observed_numbers.setdefault(season_number, set()).update(episode_numbers)
+        unresolved_numbers: list[int] = []
+        resolved_episodes: list[Episode] = []
+        for episode_number in episode_numbers:
+            episode = await _ensure_episode_for_mapping(
+                db,
+                show,
+                season,
+                episode_number,
+                title_hint=parsed.identity.episode_title if len(episode_numbers) == 1 else None,
+            )
+            if episode is None:
+                unresolved_numbers.append(episode_number)
+                continue
+            resolved_episodes.append(episode)
+
         release: ShowRelease | None = None
         if (
             pack_release is not None
@@ -1219,6 +1249,17 @@ async def _reconcile_show_directory(
                 if incoming_season == season_number and tuple(episode_numbers) == incoming_episodes:
                     release = incoming_release
             scope = ReleaseScope.MULTI_EPISODE if len(episode_numbers) > 1 else ReleaseScope.EPISODE
+            if release is None and not resolved_episodes:
+                # No episode to map the file to, so a release for it would stay
+                # empty, and every later check would record one more.
+                unresolved += 1
+                logger.warning(
+                    "Skipping unknown episode numbers %s for %s; mapped known numbers %s",
+                    unresolved_numbers,
+                    str(Path(observation.path) / relative_path),
+                    [item for item in episode_numbers if item not in unresolved_numbers],
+                )
+                continue
             # A compatible existing season pack remains the member's release;
             # never collapse or rewrite that shared container as an episode
             # release merely because a conflicting torrent was observed later.
@@ -1252,22 +1293,6 @@ async def _reconcile_show_directory(
             # The file is this torrent's, also when a scan recorded it first or
             # the torrent holds several seasons.
             file_release_ids.add(release.id)
-
-        observed_numbers.setdefault(season_number, set()).update(episode_numbers)
-        unresolved_numbers: list[int] = []
-        resolved_episodes: list[Episode] = []
-        for episode_number in episode_numbers:
-            episode = await _ensure_episode_for_mapping(
-                db,
-                show,
-                season,
-                episode_number,
-                title_hint=parsed.identity.episode_title if len(episode_numbers) == 1 else None,
-            )
-            if episode is None:
-                unresolved_numbers.append(episode_number)
-                continue
-            resolved_episodes.append(episode)
 
         # A confident current parse is authoritative over older automatic
         # parser mappings for this same physical file. Previous builds only
