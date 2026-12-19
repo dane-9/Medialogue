@@ -599,6 +599,11 @@ def _fingerprint(kind: str, data: bytes) -> str:
     return "s:" + hashlib.sha256(data).hexdigest()
 
 
+def _read_with_fingerprint(kind: str, path: Path) -> tuple[bytes, str]:
+    data = path.read_bytes()
+    return data, _fingerprint(kind, data)
+
+
 async def _rebuild_mirror(drive: DriveBackups, folders: dict[str, str]) -> dict[str, dict]:
     """What Drive already holds, so a lost local state does not re-upload everything."""
 
@@ -643,8 +648,7 @@ async def mirror_archive(drive: DriveBackups, state: dict, folders: dict[str, st
         key = f"{kind}/{path.name}"
         async with gate:
             try:
-                data = await asyncio.to_thread(path.read_bytes)
-                fingerprint = _fingerprint(kind, data)
+                data, fingerprint = await asyncio.to_thread(_read_with_fingerprint, kind, path)
                 entry = mirror.get(key)
                 if entry and entry.get("fingerprint") == fingerprint:
                     mirror[key] = {**entry, "size": stat.st_size, "mtime": stat.st_mtime_ns}

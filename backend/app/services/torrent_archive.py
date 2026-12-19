@@ -25,6 +25,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Bundle
 
 from app.core.config import get_settings
 from app.core.errors import AppError
@@ -223,10 +224,28 @@ def torrent_archive_complete(torrent: Torrent) -> bool:
     return verify_torrent_archive(torrent)[0]
 
 
+async def _directories_by_release(db: AsyncSession, column: Any, release_ids: list[UUID]) -> dict[UUID, list[MediaDirectory]]:
+    """Every release's folders in a few queries: one torrent can belong to thousands of releases."""
+
+    found: dict[UUID, list[MediaDirectory]] = {}
+    for index in range(0, len(release_ids), 500):
+        for release_id, directory in (await db.execute(
+            select(column, MediaDirectory).where(column.in_(release_ids[index:index + 500])).order_by(MediaDirectory.id)
+        )).all():
+            found.setdefault(release_id, []).append(directory)
+    return found
+
+
+def _release_columns(model: Any, *more: Any) -> Bundle:
+    return Bundle("release", model.id, model.raw_release_name, model.release_state, model.release_group, *more)
+
+
+# How a release's name was parsed and scored is left out of these: a restore
+# never reads it, and for a torrent with many releases it came to 170 MB.
 async def _movie_associations(db: AsyncSession, torrent: Torrent) -> list[dict[str, Any]]:
     rows = (
         await db.execute(
-            select(MovieReleaseTorrent, MovieRelease, Movie, QualityDefinition)
+            select(MovieReleaseTorrent, _release_columns(MovieRelease, MovieRelease.effective_edition), Movie, QualityDefinition)
             .join(MovieRelease, MovieRelease.id == MovieReleaseTorrent.movie_release_id)
             .join(Movie, Movie.id == MovieRelease.movie_id)
             .outerjoin(QualityDefinition, QualityDefinition.id == MovieRelease.quality_definition_id)
@@ -234,11 +253,9 @@ async def _movie_associations(db: AsyncSession, torrent: Torrent) -> list[dict[s
             .order_by(MovieReleaseTorrent.created_at.desc())
         )
     ).all()
+    directories = await _directories_by_release(db, MediaDirectory.movie_release_id, [row[1].id for row in rows])
     result: list[dict[str, Any]] = []
     for link, release, movie, quality in rows:
-        directories = (
-            await db.scalars(select(MediaDirectory).where(MediaDirectory.movie_release_id == release.id))
-        ).all()
         result.append(
             {
                 "media_type": "movies",
@@ -254,7 +271,6 @@ async def _movie_associations(db: AsyncSession, torrent: Torrent) -> list[dict[s
                 "quality": quality.name if quality else None,
                 "edition": release.effective_edition,
                 "release_group": release.release_group,
-                "parse_snapshot": release.parse_snapshot,
                 "paths": [
                     {
                         "reported_path": item.reported_path,
@@ -264,7 +280,7 @@ async def _movie_associations(db: AsyncSession, torrent: Torrent) -> list[dict[s
                         "last_seen_at": _iso(item.last_seen_at),
                         "missing_since": _iso(item.missing_since),
                     }
-                    for item in directories
+                    for item in directories.get(release.id, [])
                 ],
                 "associated_at": _iso(link.created_at),
             }
@@ -275,7 +291,7 @@ async def _movie_associations(db: AsyncSession, torrent: Torrent) -> list[dict[s
 async def _show_associations(db: AsyncSession, torrent: Torrent) -> list[dict[str, Any]]:
     rows = (
         await db.execute(
-            select(ShowReleaseTorrent, ShowRelease, Show, QualityDefinition)
+            select(ShowReleaseTorrent, _release_columns(ShowRelease, ShowRelease.release_scope), Show, QualityDefinition)
             .join(ShowRelease, ShowRelease.id == ShowReleaseTorrent.show_release_id)
             .join(Show, Show.id == ShowRelease.show_id)
             .outerjoin(QualityDefinition, QualityDefinition.id == ShowRelease.quality_definition_id)
@@ -283,11 +299,9 @@ async def _show_associations(db: AsyncSession, torrent: Torrent) -> list[dict[st
             .order_by(ShowReleaseTorrent.created_at.desc())
         )
     ).all()
+    directories = await _directories_by_release(db, MediaDirectory.show_release_id, [row[1].id for row in rows])
     result: list[dict[str, Any]] = []
     for link, release, show, quality in rows:
-        directories = (
-            await db.scalars(select(MediaDirectory).where(MediaDirectory.show_release_id == release.id))
-        ).all()
         result.append(
             {
                 "media_type": "shows",
@@ -304,7 +318,6 @@ async def _show_associations(db: AsyncSession, torrent: Torrent) -> list[dict[st
                 "quality": quality.name if quality else None,
                 "edition": None,
                 "release_group": release.release_group,
-                "parse_snapshot": release.parse_snapshot,
                 "paths": [
                     {
                         "reported_path": item.reported_path,
@@ -314,7 +327,7 @@ async def _show_associations(db: AsyncSession, torrent: Torrent) -> list[dict[st
                         "last_seen_at": _iso(item.last_seen_at),
                         "missing_since": _iso(item.missing_since),
                     }
-                    for item in directories
+                    for item in directories.get(release.id, [])
                 ],
                 "associated_at": _iso(link.created_at),
             }
@@ -384,7 +397,11 @@ async def build_recovery_manifest(
     if not associations:
         prior_associations = existing.get("media_associations")
         if isinstance(prior_associations, list):
-            associations = prior_associations
+            # Manifests from before this was left out still have it.
+            associations = [
+                {key: value for key, value in item.items() if key != "parse_snapshot"} if isinstance(item, dict) else item
+                for item in prior_associations
+            ]
     if not observations:
         prior_observations = existing.get("download_client_observations")
         if isinstance(prior_observations, list):

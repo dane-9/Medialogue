@@ -337,6 +337,8 @@ def test_tracked_torrent_is_archived_with_manifest_and_survives_qbit_removal(arc
         assert manifest["schema_version"] == 1
         assert manifest["torrent_info_hash"] == info_hash
         primary = manifest["media_associations"][0]
+        # Its name's parse and score would be copied here for every release.
+        assert "parse_snapshot" not in primary
         original_client = manifest["download_client_observations"][0]
         assert primary["title"] == "Inception"
         assert primary["release_name"] == release_name
@@ -816,3 +818,49 @@ def test_readd_never_uses_another_client_and_caps_each_run(archive_client, monke
     assert asyncio.run(run()) == {"readded": 0, "failed": 0}
     assert behavior.added == []
     assert auto_readd.READDS_PER_RUN == 25
+
+
+async def test_a_pack_with_many_releases_gets_a_small_manifest(tmp_path, monkeypatch) -> None:
+    """One torrent linked to 2,647 releases had a 171 MB manifest, which froze every page on each check."""
+
+    from app.db import session as db_session
+    from app.db.base import Base
+    from app.models.domain import AssociationType, MediaDirectory, Show, ShowRelease, ShowReleaseTorrent, Torrent
+    from app.services import torrent_archive
+
+    previous = str(db_session.engine.url.render_as_string(hide_password=False))
+    db_session.configure_database(f"sqlite+aiosqlite:///{(tmp_path / 'pack.db').as_posix()}")
+    manifest_path = tmp_path / "pack.json"
+    try:
+        async with db_session.engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        async with db_session.async_session_factory() as db:
+            show = Show(title="Show", year=2000)
+            torrent = Torrent(info_hash="b" * 40, name="Show.Complete", total_size=1, tracker_summary={}, metadata_json={})
+            db.add_all([show, torrent])
+            await db.flush()
+            for number in range(600):
+                release = ShowRelease(show_id=show.id, raw_release_name=f"Show.{number}",
+                                      parse_snapshot={"current_score_snapshot": {"breakdown": ["x" * 1000]}})
+                db.add(release)
+                await db.flush()
+                db.add(ShowReleaseTorrent(show_release_id=release.id, torrent_id=torrent.id, association_type=AssociationType.ATTACHED))
+                db.add(MediaDirectory(resolved_path=f"/shows/{number}", show_release_id=release.id))
+            await db.commit()
+
+            manifest = await torrent_archive.build_recovery_manifest(db, torrent, manifest_path=manifest_path)
+            rows = manifest["media_associations"]
+            assert len(rows) == 600
+            assert all(row["paths"][0]["resolved_path"] == "/shows/" + row["release_name"].split(".")[1] for row in rows)
+            assert "breakdown" not in json.dumps(manifest)
+
+            # Once the show is gone the old manifest is all there is: kept, without what older versions copied in.
+            manifest_path.write_text(json.dumps({"media_associations": [{"title": "Show", "parse_snapshot": {"a": 1}}]}))
+            for link in (await db.scalars(select(ShowReleaseTorrent))).all():
+                await db.delete(link)
+            await db.commit()
+            manifest = await torrent_archive.build_recovery_manifest(db, torrent, manifest_path=manifest_path)
+            assert manifest["media_associations"] == [{"title": "Show"}]
+    finally:
+        await db_session.engine.dispose()
+        db_session.configure_database(previous)
