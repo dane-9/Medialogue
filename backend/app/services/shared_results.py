@@ -128,7 +128,9 @@ async def _build_and_store(entry: _Entry, db: AsyncSession) -> Any:
         value = await entry.build(db)
     finally:
         _building.reset(token)
-    if changes == _change_generation:
+    # Kept even if something changed meanwhile: requests from before that change
+    # can use it, and later ones see from its generation that they cannot.
+    if changes >= entry.change_generation:
         entry.value = value
         entry.change_generation = changes
         entry.event_generation = events
@@ -147,6 +149,7 @@ async def shared_result(key: tuple, db: AsyncSession, build: Build) -> Any:
     if ttl <= 0:
         return await build(db)
     full_key = _full_key(key)
+    asked_changes, asked_events, arrived = _change_generation, _event_generation, time.monotonic()
     entry = _entries.get(full_key)
     if entry is not None:
         entry.read_at = time.monotonic()
@@ -157,6 +160,13 @@ async def shared_result(key: tuple, db: AsyncSession, build: Build) -> Any:
     async with _lock(full_key):
         entry = _entries.get(full_key)
         if _servable(entry, ttl):
+            return entry.value
+        # Built while this waited: it only has to include what had changed when
+        # this was asked. Wanting later changes too meant another build for each.
+        if (
+            entry is not None and entry.value is not _MISSING and entry.built_at >= arrived
+            and entry.change_generation >= asked_changes and (entry.event_generation >= asked_events or not _building.get())
+        ):
             return entry.value
         target = entry or _Entry(build=build, topic=str(key[0]), pinned=key in _pins)
         target.attempted_at = target.read_at = time.monotonic()

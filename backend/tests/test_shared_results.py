@@ -84,6 +84,47 @@ async def test_a_change_through_the_api_is_never_answered_with_the_old_copy(publ
     assert await module.shared_result(("movies",), None, build) == ["new"]
 
 
+async def test_a_change_during_a_build_does_not_make_those_already_waiting_wait_for_another(published):
+    started, finish = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def build(_db):
+        nonlocal calls
+        calls += 1
+        number = calls
+        started.set()
+        await finish.wait()
+        return [number]
+
+    first = asyncio.create_task(module.shared_result(("movies",), None, build))
+    await started.wait()
+    second = asyncio.create_task(module.shared_result(("movies",), None, build))
+    await asyncio.sleep(0)
+    module.invalidate_shared_results()
+    # Asked after the change, so the build under way cannot answer it.
+    later = asyncio.create_task(module.shared_result(("movies",), None, build))
+    await asyncio.sleep(0)
+    finish.set()
+    assert await first == await second == [1]
+    assert await later == [2]
+    assert calls == 2
+
+
+@pytest.mark.parametrize(("method", "path", "rebuilt"), [
+    ("POST", "/api/v1/movies/1/interactive-search", False),
+    ("POST", "/api/v1/indexers/1/test", False),
+    ("PATCH", "/api/v1/tasks/1", False),
+    ("PATCH", "/api/v1/shows/1", True),
+    ("POST", "/api/v1/replacements/review", True),
+    ("POST", "/api/v1/tasks-like", True),
+])
+def test_only_writes_that_can_change_the_lists_make_them_unusable(method, path, rebuilt):
+    from app.main import changes_shared_lists
+
+    assert changes_shared_lists(method, path) is rebuilt
+    assert changes_shared_lists("GET", path) is False
+
+
 async def test_a_burst_of_changes_rebuilds_once_per_gap(published):
     build = _Builder(["a"])
     await module.shared_result(("movies",), None, build)

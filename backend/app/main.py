@@ -161,6 +161,24 @@ async def lifespan(_: FastAPI):
         await close_shared_sessions()
 
 
+#: Writes that change nothing the library lists or media queues show. Any other
+#: one makes every list unusable, and the next page waits while it is rebuilt.
+_PATHS_BESIDE_LISTS = (
+    "/api/v1/auth/", "/api/v1/ui-selections/", "/api/v1/kodi/", "/api/v1/custom-filters", "/api/v1/events",
+    "/api/v1/tasks/", "/api/v1/backups/google/", "/api/v1/backups/run", "/api/v1/backups/settings",
+    "/api/v1/interactive-search/",
+)
+#: Searches, tests and previews: they only read.
+_ACTIONS_BESIDE_LISTS = ("/interactive-search", "/test", "/test-all", "/delete-plan", "/remove-plan")
+
+
+
+def changes_shared_lists(method: str, path: str) -> bool:
+    """Whether this request may have changed what the library lists or media queues show."""
+
+    return method not in {"GET", "HEAD", "OPTIONS"} and not path.startswith(_PATHS_BESIDE_LISTS) and not path.endswith(_ACTIONS_BESIDE_LISTS)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     if settings is not None:
         get_settings.cache_clear()
@@ -241,12 +259,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if path.startswith("/api/") and elapsed_ms >= SLOW_REQUEST_MS:
             logger.warning("slow request %s %s took %d ms", request.method, path, elapsed_ms,
                            extra={"path": path, "duration_ms": round(elapsed_ms)})
-        # Accounts, UI preferences and connected Kodis do not change the library or media queues.
-        affects_lists = not (
-            path.startswith(("/api/v1/ui-selections/", "/api/v1/auth/sessions/", "/api/v1/kodi/"))
-            or path in {"/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/password"}
-        )
-        if affects_lists and request.method not in {"GET", "HEAD", "OPTIONS"} and response.status_code < 400:
+        if response.status_code < 400 and changes_shared_lists(request.method, path):
             from app.services.shared_results import invalidate_shared_results
             invalidate_shared_results()
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
